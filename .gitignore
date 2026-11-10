@@ -1,0 +1,12 @@
+.env
+*.log
+.idea/
+.vscode/
+__pycache__/
+node_modules/
+target/
+bin/
+obj/
+dist/
+build/
+.DS_Store
