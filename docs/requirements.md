@@ -45,7 +45,7 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 ## 4. User Stories
 
 ### 4.1 Accounts and Wallet (`US-01` to `US-06`)
-> > **US-01: Customer Registration and Basic Wallet Creation**
+> **US-01: Customer Registration and Basic Wallet Creation**
 > * **Linked Requirement:** FR-1
 > * **Priority:** Must
 > * **Story:** As a new customer, I want to register using my Egyptian mobile number and National ID, so that I receive a basic EGP digital wallet.
@@ -93,6 +93,7 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 > * **Acceptance Criteria:**
 >   * **Given** a wallet has `AvailableBalance = 100.00 EGP`, **When** two concurrent payment requests each requiring `80.00 EGP` (bill + fee) arrive at the exact same millisecond, **Then** one request transitions to `FundsHeld` (`AvailableBalance = 20.00 EGP`, `HeldBalance = 80.00 EGP`) and the second request is `Rejected` due to insufficient funds.
 >   * **Given** the second request is `Rejected`, **When** the `Ledger` is audited, **Then** zero debit or `Hold` entries exist for the rejected request and `AvailableBalance` never drops below `0.00 EGP`.
+
 ### 4.2 Payments and Biller Integration (`US-07` to `US-19`)
 > **US-07: Bill Inquiry Across Supported Billers**
 > * **Linked Requirement:** FR-8
@@ -111,63 +112,63 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 >   * **Given** a wallet with `AvailableBalance = 150.00 EGP` for a `205.00 EGP` total payment, **When** payment is initiated, **Then** the payment transitions directly to `Rejected` and balances remain unchanged.
 
 > **US-09: Synchronous Bill Payment via ElectroCo (REST/JSON)**
-> * **Linked Requirement:** FR-10 / HC-1
+> * **Linked Requirement:** FR-15
 > * **Priority:** Must
 > * **Story:** As a customer, I want to pay my `ElectroCo` electricity bill via its synchronous REST/JSON API, so that my payment is confirmed immediately.
 > * **Acceptance Criteria:**
 >   * **Given** a payment is in `FundsHeld` (`205.00 EGP`) for `ElectroCo`, **When** the system sends the JSON request and `ElectroCo` returns HTTP `200` confirmed within 10 seconds, **Then** the state transitions through `SentToBiller` to `Completed`, `HeldBalance` decreases by `205.00 EGP`, and a finalized debit entry is appended to the `Ledger`.
->   * **Given** `ElectroCo` explicitly rejects the subscriber or bill reference, **When** the error response is received, **Then** the state transitions to `Failed` and automatically to `Refunded`, releasing `205.00 EGP` back to `AvailableBalance`.
+>   * **Given** `ElectroCo` returns an error response rejecting the bill reference, **When** received, **Then** the state transitions to `Failed` and automatically to `Refunded`.
 
-> **US-10: Synchronous Bill Payment via AquaCo (SOAP/XML)**
-> * **Linked Requirement:** FR-11
+> **US-10: Synchronous Bill Payment via AquaCo (SOAP/XML) and Rejection Handling**
+> * **Linked Requirement:** FR-15 / HC-3
 > * **Priority:** Must
-> * **Story:** As a customer, I want to pay my `AquaCo` water bill via its SOAP/XML adapter, so that water bills follow the exact same financial lifecycle as other billers.
+> * **Story:** As a customer, I want to pay my `AquaCo` water bill via its SOAP/XML adapter, and receive an immediate refund and notification if `AquaCo` rejects the bill.
 > * **Acceptance Criteria:**
 >   * **Given** a payment is in `FundsHeld` for `AquaCo`, **When** the `AquaCo` adapter translates the request to SOAP/XML and receives a confirmed XML response within 10 seconds, **Then** the payment transitions to `Completed` and the held funds are finalized in the `Ledger`.
->   * **Given** `AquaCo` returns a SOAP fault indicating payment refusal, **When** the response is parsed, **Then** the payment transitions to `Failed` and `Refunded`, restoring the full held amount to `AvailableBalance`.
+>   * **Given** `AquaCo` returns a SOAP fault/error code refusing the payment, **When** parsed, **Then** the payment transitions to `Failed` and `Refunded`, releasing the full held amount to `AvailableBalance` and triggering an SMS/in-app failure notification.
 
-> **US-11: Asynchronous Mobile Top-Up via TopUpNet (Async REST + Callback)**
-> * **Linked Requirement:** FR-12
+> **US-11: Asynchronous Top-Up (`TopUpNet`) and Optional Batch Billing (`NetCo`)**
+> * **Linked Requirement:** FR-15 / Optional Biller (`NetCo`)
 > * **Priority:** Must
-> * **Story:** As a customer, I want to recharge my mobile balance via `TopUpNet`, so that my payment remains safely held until the provider sends its asynchronous callback.
+> * **Story:** As a customer, I want to pay via asynchronous providers (`TopUpNet` REST + Callback) or batch providers (`NetCo` Daily CSV), so that my funds remain safely held until final settlement confirmation.
 > * **Acceptance Criteria:**
->   * **Given** a `50.00 EGP` top-up (`52.00 EGP` total with fee) is in `FundsHeld`, **When** `TopUpNet` acknowledges receipt asynchronously, **Then** the payment transitions to `SentToBiller` while keeping `52.00 EGP` in `HeldBalance`.
->   * **Given** a payment is in `SentToBiller` for `TopUpNet`, **When** a valid success callback arrives, **Then** the payment transitions to `Completed` and finalizes the `52.00 EGP` charge in the `Ledger`.
+>   * **Given** a `50.00 EGP` top-up (`52.00 EGP` total) is in `FundsHeld`, **When** `TopUpNet` acknowledges receipt asynchronously, **Then** the payment transitions to `SentToBiller` keeping `52.00 EGP` in `HeldBalance` until a valid success callback transitions it to `Completed`.
+>   * **Given** a `NetCo` internet payment is in `FundsHeld`, **When** included in the daily batch CSV export, **Then** it transitions to `SentToBiller` and finalizes to `Completed` upon `NetCo`'s return confirmation file.
 
 > **US-12: Duplicate Asynchronous Callback Protection**
-> * **Linked Requirement:** FR-13 / HC-2
+> * **Linked Requirement:** FR-14 / HC-6
 > * **Priority:** Must
 > * **Story:** As the PayLink backend system, I want to ignore duplicate callbacks for the same payment reference, so that a customer is never charged twice or refunded twice if a biller retries its webhook.
 > * **Acceptance Criteria:**
 >   * **Given** a `TopUpNet` payment has already reached `Completed` from an initial callback, **When** an identical duplicate success callback arrives for the same payment ID, **Then** the system acknowledges HTTP `200` idempotently without modifying `AvailableBalance`, `HeldBalance`, or creating duplicate `Ledger` entries.
 >   * **Given** a payment has already transitioned to `Refunded` after a failure callback, **When** a duplicate failure callback arrives, **Then** no additional refund credit is added to the `Ledger`.
 
-> **US-13: Biller Timeout Handling (`Unknown` State) and Safe Retries**
-> * **Linked Requirement:** FR-14 / HC-6 / Section 2.5
+> **US-13: Biller Timeout Handling (`Unknown` State) and Scheduled Retries**
+> * **Linked Requirement:** FR-13 / HC-2
 > * **Priority:** Must
-> * **Story:** As the PayLink backend system, I want to mark timed-out biller calls as `Unknown` and retry safely using the original payment reference, so that slow responses never result in double payments or premature refunds.
+> * **Story:** As the PayLink backend system, I want to mark timed-out biller calls (`10–12 seconds`) as `Unknown` and retry safely at scheduled intervals (`1, 5, 15 minutes`), so that slow responses never result in double payments.
 > * **Acceptance Criteria:**
->   * **Given** a payment is in `SentToBiller` (`205.00 EGP` held), **When** the external biller fails to respond within `10 seconds`, **Then** the payment transitions to `Unknown` and the `205.00 EGP` remains locked in `HeldBalance`.
->   * **Given** a payment is in `Unknown`, **When** the background retry worker re-queries or retries using the same external reference ID and receives confirmation, **Then** the payment transitions to `Completed` without charging the wallet again.
+>   * **Given** a payment is in `SentToBiller` (`205.00 EGP` held), **When** the external biller fails to respond within `10 seconds`, **Then** the payment transitions to `Unknown` and schedules background status/retry checks at `1 minute`, `5 minutes`, and `15 minutes` using the original external reference ID.
+>   * **Given** a scheduled retry receives confirmation from the biller, **When** processed, **Then** the payment transitions to `Completed` and finalizes the held funds without charging the wallet again.
 
 > **US-14: Automatic Release of Held Funds on Confirmed Failure**
-> * **Linked Requirement:** FR-15 / Section 2.5
+> * **Linked Requirement:** FR-12 / Section 2.5
 > * **Priority:** Must
 > * **Story:** As a customer, I want any held funds to be automatically released back to my available balance if a payment fails, so that my money is never stuck indefinitely.
 > * **Acceptance Criteria:**
->   * **Given** a payment with `103.00 EGP` in `HeldBalance` transitions to `Failed` (either by biller refusal or confirmed absence in daily reconciliation), **When** the failure handler executes, **Then** the payment transitions to `Refunded` (final state), `HeldBalance` decreases by `103.00 EGP`, and `AvailableBalance` increases by `103.00 EGP` with a corresponding `Ledger` release entry.
+>   * **Given** a payment with `103.00 EGP` in `HeldBalance` transitions to `Failed` (either by explicit biller refusal or confirmed absence in daily reconciliation), **When** the failure handler executes, **Then** the payment transitions to `Refunded` (final state), `HeldBalance` decreases by `103.00 EGP`, and `AvailableBalance` increases by `103.00 EGP` with a corresponding `Ledger` release entry.
 >   * **Given** a payment is already in `Refunded`, **When** any subsequent state transition is attempted, **Then** the transition is rejected because `Refunded` is a terminal state.
 
-> **US-15: Agent-Assisted Bill Payment and Commission Calculation**
+> **US-15: Single-Payment and Daily Wallet Limit Enforcement**
 > * **Linked Requirement:** FR-18
 > * **Priority:** Must
-> * **Story:** As an authorized retail agent, I want to pay a customer's bill using my agent wallet and earn a 40% commission from the service fee, so that I am compensated for facilitating cash-to-digital payments.
+> * **Story:** As the PayLink backend system, I want to reject any payment that violates minimum, single-transaction, or tier-based daily spending limits, so that regulatory and risk thresholds are strictly enforced.
 > * **Acceptance Criteria:**
->   * **Given** an agent initiates a `200.00 EGP` bill payment with a `5.00 EGP` service fee (`205.00 EGP` total), **When** the biller confirms `Completed`, **Then** `205.00 EGP` is debited from the agent's wallet and a `2.00 EGP` commission (`40%` of `5.00 EGP`, rounded to 2 decimal places) is credited to the agent's `Ledger`.
->   * **Given** an agent-initiated payment transitions to `Failed` and `Refunded`, **When** settlement completes, **Then** the full `205.00 EGP` is refunded to the agent and `0.00 EGP` commission is awarded.
+>   * **Given** a `Basic` wallet (`5,000.00 EGP` daily limit) has already spent `4,200.00 EGP` today, **When** the customer initiates a `900.00 EGP` payment, **Then** the payment is `Rejected` with a daily-limit-exceeded reason and no `Hold` is created.
+>   * **Given** a `Verified` wallet (`30,000.00 EGP` daily limit, `10,000.00 EGP` single-payment limit), **When** a customer initiates a payment below `5.00 EGP` or above `10,000.00 EGP`, **Then** the payment is `Rejected` with a single-transaction-limit violation error.
 
 > **US-16: Payment Request Idempotency via `IdempotencyKey`**
-> * **Linked Requirement:** HC-3
+> * **Linked Requirement:** FR-10 / HC-1
 > * **Priority:** Must
 > * **Story:** As a client application, I want to send a unique `IdempotencyKey` with every payment request, so that retrying after a network drop returns the original payment result instead of creating a second charge.
 > * **Acceptance Criteria:**
@@ -175,20 +176,20 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 >   * **Given** a request arrives with `IdempotencyKey = "req-991"` but a different bill amount or subscriber number than the original request, **When** validated, **Then** the system rejects the request with an idempotency payload mismatch error.
 
 > **US-17: Strict Payment State Machine Enforcement**
-> * **Linked Requirement:** Section 2.5
+> * **Linked Requirement:** FR-11 / Section 2.5
 > * **Priority:** Must
 > * **Story:** As the PayLink backend system, I want to enforce valid state transitions across all payment operations, so that terminal states (`Rejected`, `Completed`, `Refunded`) can never be overwritten or reversed illegally.
 > * **Acceptance Criteria:**
 >   * **Given** a payment is in `Completed`, **When** a late failure notification or retry attempts to transition it to `Failed`, **Then** the state machine blocks the transition and logs an invalid-transition warning.
 >   * **Given** a payment is in `Initiated`, **When** an attempt is made to jump directly to `Completed` without passing through `FundsHeld` and `SentToBiller`, **Then** the transition is rejected.
 
-> **US-18: Optional Batch Biller Integration (`NetCo` Daily CSV)**
-> * **Linked Requirement:** Optional Biller (`NetCo`)
-> * **Priority:** Could
-> * **Story:** As a customer, I want to pay my `NetCo` internet bill so that my payment is queued for the daily CSV batch export and reconciled upon settlement.
+> **US-18: No Automatic Refund While Payment is `Unknown`**
+> * **Linked Requirement:** Section 2.5
+> * **Priority:** Must
+> * **Story:** As the PayLink backend system, I want to keep funds locked in `HeldBalance` while a payment is in the `Unknown` state, so that a customer is never prematurely refunded for a bill the provider may have already settled.
 > * **Acceptance Criteria:**
->   * **Given** a `NetCo` internet payment is in `FundsHeld`, **When** included in the daily batch CSV sent to `NetCo`, **Then** the payment transitions to `SentToBiller` with funds remaining in `HeldBalance` until `NetCo`'s confirmation file is processed.
->   * **Given** `NetCo`'s return batch confirms the payment, **When** processed, **Then** the payment transitions to `Completed` and finalizes the held funds.
+>   * **Given** a payment of `205.00 EGP` enters `Unknown` after a biller timeout, **When** retries are still pending or daily reconciliation has not yet run, **Then** `205.00 EGP` remains strictly in `HeldBalance` and no `Refunded` transition or credit entry is permitted.
+>   * **Given** the payment is in `Unknown`, **When** subsequent reconciliation or callback confirms the biller never received the transaction, **Then** and only then does the payment transition to `Failed` and `Refunded`.
 
 > **US-19: Post-Completion Refund Workflow by Support**
 > * **Linked Requirement:** FR-27
@@ -197,7 +198,6 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 > * **Acceptance Criteria:**
 >   * **Given** a payment is in `Completed` for `100.00 EGP` and a support employee submits an approved refund reason, **When** the manual refund executes, **Then** a compensating credit entry of `100.00 EGP` is appended to the customer's `Ledger` and an audit record capturing the support employee ID, timestamp, and reason is saved.
 >   * **Given** a `Completed` payment has already been manually refunded, **When** a second manual refund is attempted on the same payment, **Then** the request is rejected to prevent double reimbursement.
-
 ### 4.3 Fees, Fraud, and Notifications (`US-31` to `US-39`)
 <!-- Contributor 2: FR-16 (fees), FR-16 (promotion), FR-17, FR-19, FR-21, FR-22, FR-23, HC-5, Section 2.6 decimal rule -->
 
