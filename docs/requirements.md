@@ -1,40 +1,24 @@
 # Requirements Pack — PayLink Backend
 
-## 0. Document Conventions & Unified Glossary
-
-### 0.1 Unified Glossary
-To ensure consistency across requirements, UML/Mermaid diagrams, and code, all contributors must use the exact terms below:
+## 0. Unified Glossary
+To ensure consistency across requirements, UML/Mermaid diagrams, and code, all contributors use the exact terms below:
 
 * **Payment States (Section 2.5):**
-  * `Initiated`: Payment request created; pending fraud and balance checks.[cite: 4]
-  * `FundsHeld`: Total amount (bill + fee) reserved from available balance to held balance.[cite: 2, 4]
-  * `Rejected`: Payment denied due to failed fraud checks, limit violations, or insufficient funds (Final state).[cite: 4, 5]
-  * `SentToBiller`: Payment request dispatched to the external biller.[cite: 4]
-  * `Completed`: Biller confirmed payment; held funds finalized and fees/commissions recorded (Final state).[cite: 2, 4, 5]
-  * `Failed`: Biller refused the payment, or reconciliation confirmed the biller never received it.[cite: 4]
-  * `Unknown`: Biller did not respond within the 10-second timeout; funds remain held pending retries or reconciliation.[cite: 4, 5]
-  * `Refunded`: Held or charged funds returned to the wallet's available balance after failure/cancellation (Final state).[cite: 3, 4, 5]
+  * `Initiated`: Payment request created; pending fraud and balance checks.
+  * `FundsHeld`: Total amount (bill + fee) reserved from available balance to held balance.
+  * `Rejected`: Payment denied due to failed fraud checks, limit violations, or insufficient funds (Final state).
+  * `SentToBiller`: Payment request dispatched to the external biller.
+  * `Completed`: Biller confirmed payment; held funds finalized and fees/commissions recorded (Final state).
+  * `Failed`: Biller refused the payment, or reconciliation confirmed the biller never received it.
+  * `Unknown`: Biller did not respond within the 10-second timeout; funds remain held pending retries or reconciliation.
+  * `Refunded`: Held or charged funds returned to the wallet's available balance after failure/cancellation (Final state).
 * **Core Domain Entities:**
-  * `Wallet`: Customer or agent EGP account holding `AvailableBalance` and `HeldBalance`.[cite: 3]
-  * `Ledger`: Append-only list of financial entries; wallet balances are always computed by summing ledger entries.[cite: 3]
-  * `Hold`: Temporary reservation of funds before biller confirmation.[cite: 2, 3]
-  * `IdempotencyKey`: Unique client-generated key ensuring duplicate requests execute only once.[cite: 3, 6]
-  * `SettlementFile`: Daily list of confirmed payments sent by a biller for `Reconciliation`.[cite: 3]
-* **Billers:** `ElectroCo` (Electricity - REST/JSON), `AquaCo` (Water - SOAP/XML), `TopUpNet` (Mobile Top-up - Async REST + Callback), `NetCo` (Internet - Daily Batch CSV, optional).[cite: 3, 4, 8]
-
-### 0.2 User Story ID Ranges
-* **Contributor 1 (Yara):** `US-01` to `US-30` (Problem Summary, Stakeholders, Accounts & Wallet, Payments & Billers)[cite: 21, 22]
-* **Contributor 2:** `US-31` to `US-60` (Fees, Fraud, Notifications, Support, Admin, Catalog, NFRs, Decisions)[cite: 21, 23, 24, 25]
-
-### 0.3 User Story Template
-Every user story must follow this exact format:
-> **US-XX: [Short Title]**
-> * **Linked Requirement:** FR-XX / HC-X[cite: 21]
-> * **Priority:** Must / Should / Could[cite: 21]
-> * **Story:** As a [role], I want [action], so that [benefit].[cite: 21]
-> * **Acceptance Criteria:**
->   * **Given** [initial context with exact numbers from Section 2.6], **When** [event], **Then** [expected outcome].[cite: 5, 21, 26]
->   * **Given** [failure/edge context], **When** [event], **Then** [expected outcome].
+  * `Wallet`: Customer or agent EGP account holding `AvailableBalance` and `HeldBalance`.
+  * `Ledger`: Append-only list of financial entries; wallet balances are always computed by summing ledger entries.
+  * `Hold`: Temporary reservation of funds before biller confirmation.
+  * `IdempotencyKey`: Unique client-generated key ensuring duplicate requests execute only once.
+  * `SettlementFile`: Daily list of confirmed payments sent by a biller for `Reconciliation`.
+* **Billers:** `ElectroCo` (Electricity - REST/JSON), `AquaCo` (Water - SOAP/XML), `TopUpNet` (Mobile Top-up - Async REST + Callback), `NetCo` (Internet - Daily Batch CSV, optional).
 
 ---
 
