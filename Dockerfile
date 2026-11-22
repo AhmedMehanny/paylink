@@ -1,4 +1,13 @@
-# TODO: replace after choosing the framework (Spring Boot / .NET / NestJS / FastAPI).
-# It must start an empty application.
-FROM alpine:3.20
-CMD ["echo", "PayLink placeholder - choose framework and replace this Dockerfile"]
+FROM python:3.13-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY src/ ./src/
+
+EXPOSE 8000
+
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
