@@ -1,6 +1,6 @@
 # Requirements Pack — PayLink Backend
 
-## 0. Unified Glossary
+## 1. Unified Glossary
 To ensure consistency across requirements, UML/Mermaid diagrams, and code, all contributors use the exact terms below:
 
 * **Payment States (Section 2.5):**
@@ -22,7 +22,7 @@ To ensure consistency across requirements, UML/Mermaid diagrams, and code, all c
 
 ---
 
-## 1. Problem Summary
+## 2. Problem Summary
 
 PayLink is an electronic bill-payment and digital wallet platform operating in Egypt that enables individuals to settle utility bills—including electricity, water, mobile top-ups, and internet services—either directly through a mobile application or via authorized retail agents. By digitizing routine payments, PayLink eliminates the inconvenience of physical queues for customers while ensuring utility providers (billers) receive fast, verified, and accurate settlements. The platform generates revenue through transaction service fees while sharing a portion as commission with participating agents.
 
@@ -30,7 +30,7 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 
 ---
 
-## 2. Stakeholders
+## 3. Stakeholders
 
 | Stakeholder | Role & Interest in PayLink |
 | :--- | :--- |
@@ -43,23 +43,23 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 
 ---
 
-## 3. User Stories
+## 4. User Stories
 
-### 3.1 Accounts and Wallet (`US-01` to `US-06`)
+### 4.1 Accounts and Wallet (`US-01` to `US-06`)
 <!-- Contributor 1: FR-1, FR-2, FR-3, FR-4, FR-5, HC-4 -->
 
-### 3.2 Payments and Biller Integration (`US-07` to `US-19`)
+### 4.2 Payments and Biller Integration (`US-07` to `US-19`)
 <!-- Contributor 1: FR-8, FR-9, FR-10/HC-1, FR-11, FR-12, FR-13/HC-2, FR-14/HC-6, FR-15, FR-18, HC-3, Section 2.5 Unknown/Refund rules, FR-27 -->
 
-### 3.3 Fees, Fraud, and Notifications (`US-31` to `US-39`)
+### 4.3 Fees, Fraud, and Notifications (`US-31` to `US-39`)
 <!-- Contributor 2: FR-16 (fees), FR-16 (promotion), FR-17, FR-19, FR-21, FR-22, FR-23, HC-5, Section 2.6 decimal rule -->
 
-### 3.4 Support, Admin, Audit, and Biller Catalog (`US-40` to `US-48`)
+### 4.4 Support, Admin, Audit, and Biller Catalog (`US-40` to `US-48`)
 <!-- Contributor 2: FR-6, FR-7, FR-24, FR-20, FR-25, FR-26, HC-7, FR-28, HC-8 -->
 
 ---
 
-## 4. Non-Functional Requirements (NFRs)
+## 5. Non-Functional Requirements (NFRs)
 <!-- Contributor 2: Fill in at least 6 measurable NFRs from Section 3.3 -->
 
 | ID | Quality Attribute | Target Metric | Measurement Method |
@@ -73,7 +73,7 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 
 ---
 
-## 5. Priorities Overview (MoSCoW)
+## 6. Priorities Overview (MoSCoW)
 
 | Priority | Functional Requirements & Hard Cases | Rationale |
 | :--- | :--- | :--- |
@@ -83,7 +83,7 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 
 ---
 
-## 6. Questions, Ambiguities, and Decisions
+## 7. Questions, Ambiguities, and Decisions
 <!-- Contributor 2: Fill in ambiguities discovered in the brief and team decisions -->
 
 | # | Question / Ambiguity | Decision | Decided By |
