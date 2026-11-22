@@ -22,19 +22,7 @@ To ensure consistency across requirements, UML/Mermaid diagrams, and code, all c
   * `SettlementFile`: Daily list of confirmed payments sent by a biller for `Reconciliation`.[cite: 3]
 * **Billers:** `ElectroCo` (Electricity - REST/JSON), `AquaCo` (Water - SOAP/XML), `TopUpNet` (Mobile Top-up - Async REST + Callback), `NetCo` (Internet - Daily Batch CSV, optional).[cite: 3, 4, 8]
 
-### 0.2 User Story ID Ranges
-* **Contributor 1 (Yara):** `US-01` to `US-30` (Problem Summary, Stakeholders, Accounts & Wallet, Payments & Billers)[cite: 21, 22]
-* **Contributor 2:** `US-31` to `US-60` (Fees, Fraud, Notifications, Support, Admin, Catalog, NFRs, Decisions)[cite: 21, 23, 24, 25]
 
-### 0.3 User Story Template
-Every user story must follow this exact format:
-> **US-XX: [Short Title]**
-> * **Linked Requirement:** FR-XX / HC-X[cite: 21]
-> * **Priority:** Must / Should / Could[cite: 21]
-> * **Story:** As a [role], I want [action], so that [benefit].[cite: 21]
-> * **Acceptance Criteria:**
->   * **Given** [initial context with exact numbers from Section 2.6], **When** [event], **Then** [expected outcome].[cite: 5, 21, 26]
->   * **Given** [failure/edge context], **When** [event], **Then** [expected outcome].
 
 ---
 
