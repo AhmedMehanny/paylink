@@ -45,12 +45,12 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 ## 4. User Stories
 
 ### 4.1 Accounts and Wallet (`US-01` to `US-06`)
-> **US-01: Customer Registration and Basic Wallet Creation**
+> > **US-01: Customer Registration and Basic Wallet Creation**
 > * **Linked Requirement:** FR-1
 > * **Priority:** Must
 > * **Story:** As a new customer, I want to register using my Egyptian mobile number and National ID, so that I receive a basic EGP digital wallet.
 > * **Acceptance Criteria:**
->   * **Given** a valid 11-digit Egyptian mobile number (`010`, `011`, `012`, or `015`) and a unique 14-digit National ID not yet registered, **When** the customer submits registration, **Then** a new `Wallet` is created at `Basic` tier with `AvailableBalance = 0.00 EGP`, `HeldBalance = 0.00 EGP`, and a daily spending limit of `1,000.00 EGP`.
+>   * **Given** a valid 11-digit Egyptian mobile number (`010`, `011`, `012`, or `015`) and a unique 14-digit National ID not yet registered, **When** the customer submits registration, **Then** a new `Wallet` is created at `Basic` tier with `AvailableBalance = 0.00 EGP`, `HeldBalance = 0.00 EGP`, and a daily spending limit of `5,000.00 EGP`.
 >   * **Given** a mobile number or National ID that already exists in the system, **When** registration is submitted, **Then** the request is rejected with a duplicate account error and no wallet is created.
 
 > **US-02: Wallet Tier Upgrade via KYC Verification**
@@ -58,19 +58,20 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 > * **Priority:** Should
 > * **Story:** As a basic-tier customer, I want to upgrade my wallet to `Verified` tier through KYC verification, so that I can make larger daily bill payments.
 > * **Acceptance Criteria:**
->   * **Given** an active customer with a `Basic` wallet (`1,000.00 EGP` daily limit), **When** KYC verification succeeds, **Then** the wallet tier is upgraded to `Verified` and the daily spending limit increases to `10,000.00 EGP`.
+>   * **Given** an active customer with a `Basic` wallet (`5,000.00 EGP` daily limit), **When** KYC verification succeeds, **Then** the wallet tier is upgraded to `Verified` and the daily spending limit increases to `30,000.00 EGP`.
 >   * **Given** a wallet is currently `Blocked`, **When** a tier upgrade is requested, **Then** the request is rejected and the wallet remains `Blocked`.
 
 > **US-03: Wallet Top-Up via Supported Channels**
-> * **Linked Requirement:** FR-3
+> * **Linked Requirement:** FR-4
 > * **Priority:** Must
-> * **Story:** As a customer, I want to top up my wallet via a bank card, instant bank transfer, or an authorized agent, so that I have available funds to pay bills.
+> * **Story:** As a customer, I want to top up my wallet via a simulated bank card or an authorized agent's cash deposit, so that I have available funds to pay bills.
 > * **Acceptance Criteria:**
->   * **Given** an active customer wallet with `AvailableBalance = 100.00 EGP`, **When** a `250.00 EGP` top-up succeeds via bank card, instant transfer, or agent, **Then** a credit entry of `250.00 EGP` is appended to the `Ledger` and `AvailableBalance` becomes `350.00 EGP`.
+>   * **Given** an active customer wallet with `AvailableBalance = 100.00 EGP`, **When** a `250.00 EGP` top-up succeeds via `simulated card`, **Then** a credit entry of `250.00 EGP` is appended to the `Ledger` and `AvailableBalance` becomes `350.00 EGP`.
+>   * **Given** an active customer wallet with `AvailableBalance = 100.00 EGP`, **When** an authorized agent completes a `250.00 EGP` `agent cash` deposit for the customer, **Then** a credit entry of `250.00 EGP` is appended to the `Ledger` and `AvailableBalance` becomes `350.00 EGP`.
 >   * **Given** a top-up amount of `0.00 EGP` or a negative value, **When** the top-up is submitted, **Then** the request is rejected and no `Ledger` entry is recorded.
 
 > **US-04: Ledger-Based Balance Inquiry**
-> * **Linked Requirement:** FR-4
+> * **Linked Requirement:** FR-3
 > * **Priority:** Must
 > * **Story:** As a customer, I want to view my current available balance and held balance, so that I know how much money I can spend or have reserved in pending payments.
 > * **Acceptance Criteria:**
@@ -78,7 +79,7 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 >   * **Given** a wallet has no `Ledger` entries, **When** the balance is queried, **Then** the system returns `AvailableBalance = 0.00 EGP` and `HeldBalance = 0.00 EGP`.
 
 > **US-05: Chronological Transaction History**
-> * **Linked Requirement:** FR-5
+> * **Linked Requirement:** FR-3
 > * **Priority:** Must
 > * **Story:** As a customer, I want to view my past wallet transactions in chronological order, so that I can track my top-ups, payments, fees, and refunds.
 > * **Acceptance Criteria:**
@@ -92,7 +93,6 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 > * **Acceptance Criteria:**
 >   * **Given** a wallet has `AvailableBalance = 100.00 EGP`, **When** two concurrent payment requests each requiring `80.00 EGP` (bill + fee) arrive at the exact same millisecond, **Then** one request transitions to `FundsHeld` (`AvailableBalance = 20.00 EGP`, `HeldBalance = 80.00 EGP`) and the second request is `Rejected` due to insufficient funds.
 >   * **Given** the second request is `Rejected`, **When** the `Ledger` is audited, **Then** zero debit or `Hold` entries exist for the rejected request and `AvailableBalance` never drops below `0.00 EGP`.
-
 ### 4.2 Payments and Biller Integration (`US-07` to `US-19`)
 > **US-07: Bill Inquiry Across Supported Billers**
 > * **Linked Requirement:** FR-8
