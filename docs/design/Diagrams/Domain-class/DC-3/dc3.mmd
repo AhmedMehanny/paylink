@@ -1,0 +1,61 @@
+
+classDiagram
+    class Biller {
+        +int billerId
+        +string billerName
+        +string serviceType
+        +string integrationProtocol
+        +string endpoint
+        +boolean isActive
+        +processPayment()
+        +inquireBill()
+        +receiveCallback()
+    }
+
+    class FeeRule {
+        +int feeRuleId
+        +string feeType
+        +decimal feeValue
+        +decimal minimumFee
+        +DateTime effectiveFrom
+        +DateTime effectiveTo
+        +calculateFee()
+        +updateFee()
+    }
+
+    class Promotion {
+        +int promotionId
+        +string promotionName
+        +decimal discountValue
+        +DateTime startDate
+        +DateTime endDate
+        +boolean isActive
+        +validatePeriod()
+        +applyDiscount()
+    }
+
+    class Commission {
+        +int commissionId
+        +decimal commissionAmount
+        +decimal commissionRate
+        +DateTime createdAt
+        +calculateCommission()
+    }
+
+    class SettlementFile {
+        +int fileId
+        +string fileName
+        +DateTime settlementDate
+        +string fileStatus
+        +int totalRecords
+        +decimal totalAmount
+        +importFile()
+        +validateFile()
+        +processSettlement()
+    }
+
+    Biller "1" --> "0..*" FeeRule : has
+    Biller "1" --> "0..*" Promotion : has
+    Biller "1" --> "0..*" SettlementFile : provides
+    Biller "1" --> "0..*" Commission : related to
+    FeeRule "1" --> "0..*" Commission : calculates

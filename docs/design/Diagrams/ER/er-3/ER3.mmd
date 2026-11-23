@@ -1,0 +1,81 @@
+
+erDiagram
+    BILLER {
+        int biller_id PK
+        string biller_name
+        string service_type
+        string integration_protocol
+        string endpoint
+        boolean is_active
+    }
+
+    FEE_RULE {
+        int fee_rule_id PK
+        int biller_id FK
+        string fee_type
+        decimal fee_value
+        decimal minimum_fee
+        datetime effective_from
+        datetime effective_to
+    }
+
+    PROMOTION {
+        int promotion_id PK
+        int biller_id FK, UK
+        string promotion_name
+        decimal discount_value
+        datetime start_date
+        datetime end_date
+        boolean is_active
+    }
+
+    COMMISSION {
+        int commission_id PK
+        int biller_id FK
+        int fee_rule_id FK
+        int payment_id FK
+        int agent_id FK
+        decimal commission_rate
+        decimal commission_amount
+        datetime created_at
+    }
+
+    NOTIFICATION {
+        int notification_id PK
+        int payment_id FK
+        string recipient
+        string channel
+        string message
+        string status
+        int retry_count
+        datetime created_at
+        datetime sent_at
+    }
+
+    SETTLEMENT_FILE {
+        int file_id PK
+        int biller_id FK
+        string file_name
+        datetime settlement_date
+        string file_status
+        int total_records
+        decimal total_amount
+    }
+
+    AUDIT_RECORD {
+        int audit_id PK
+        int actor_id
+        string action
+        string entity_type
+        string entity_id
+        string reason
+        datetime timestamp
+    }
+
+    BILLER ||--o{ FEE_RULE : defines
+    BILLER ||--o{ PROMOTION : offers
+    BILLER ||--o{ COMMISSION : relates_to
+    BILLER ||--o{ SETTLEMENT_FILE : provides
+    FEE_RULE ||--o{ COMMISSION : calculates
+    PAYMENT ||--o{ COMMISSION : generates
+    PAYMENT ||--o{ NOTIFICATION : triggers

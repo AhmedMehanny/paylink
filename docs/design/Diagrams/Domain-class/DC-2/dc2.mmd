@@ -1,0 +1,57 @@
+
+classDiagram
+    class Payment {
+        +int paymentId
+        +string paymentReference
+        +decimal billAmount
+        +decimal feeAmount
+        +decimal totalAmount
+        +string subscriberNumber
+        +PaymentStatus status
+        +DateTime createdAt
+        +DateTime updatedAt
+        +initiate()
+        +validate()
+        +sendToBiller()
+        +updateStatus()
+        +complete()
+        +fail()
+    }
+
+    class Hold {
+        +int holdId
+        +decimal amount
+        +HoldStatus status
+        +DateTime createdAt
+        +DateTime releasedAt
+        +reserveFunds()
+        +releaseFunds()
+        +finalizeFunds()
+    }
+
+    class Refund {
+        +int refundId
+        +decimal refundAmount
+        +string reason
+        +RefundStatus status
+        +DateTime requestedAt
+        +DateTime approvedAt
+        +requestRefund()
+        +approve()
+        +reject()
+        +execute()
+    }
+
+    class IdempotencyKey {
+        +int keyId
+        +string keyValue
+        +string requestHash
+        +DateTime createdAt
+        +string responseReference
+        +validateKey()
+        +checkDuplicate()
+    }
+
+    Payment "1" --> "0..1" Hold : reserves funds
+    Payment "1" --> "0..*" Refund : has refunds
+    Payment "1" --> "1" IdempotencyKey : identified by

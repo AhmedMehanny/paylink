@@ -1,0 +1,34 @@
+
+erDiagram
+    ACCOUNT {
+        int account_id PK
+        string full_name
+        string mobile_number UK
+        string national_id UK
+        string account_type
+        string status
+        datetime created_at
+    }
+
+    WALLET {
+        int wallet_id PK
+        int account_id FK
+        string tier
+        decimal available_balance
+        decimal held_balance
+        decimal single_payment_limit
+        decimal daily_spending_limit
+    }
+
+    LEDGER_ENTRY {
+        int entry_id PK
+        int wallet_id FK
+        decimal amount
+        string entry_type
+        string reference_id
+        string description
+        datetime timestamp
+    }
+
+    ACCOUNT ||--|| WALLET : owns
+    WALLET ||--o{ LEDGER_ENTRY : contains

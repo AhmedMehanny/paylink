@@ -1,0 +1,48 @@
+
+erDiagram
+    PAYMENT {
+        int payment_id PK
+        string payment_reference UK
+        int wallet_id FK
+        int biller_id FK
+        string subscriber_number
+        decimal bill_amount
+        decimal fee_amount
+        decimal total_amount
+        string status
+        datetime created_at
+        datetime updated_at
+    }
+
+    HOLD {
+        int hold_id PK
+        int payment_id FK
+        decimal amount
+        string status
+        datetime created_at
+        datetime released_at
+    }
+
+    REFUND {
+        int refund_id PK
+        int payment_id FK
+        decimal refund_amount
+        string reason
+        string status
+        int approved_by
+        datetime requested_at
+        datetime approved_at
+    }
+
+    IDEMPOTENCY_KEY {
+        int key_id PK
+        int payment_id FK
+        string key_value UK
+        string request_hash
+        string response_reference
+        datetime created_at
+    }
+
+    PAYMENT ||--o| HOLD : reserves
+    PAYMENT ||--o{ REFUND : has
+    PAYMENT ||--|| IDEMPOTENCY_KEY : identified_by
