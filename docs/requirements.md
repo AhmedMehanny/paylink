@@ -228,7 +228,93 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 <!-- Contributor 2: FR-16 (fees), FR-16 (promotion), FR-17, FR-19, FR-21, FR-22, FR-23, HC-5, Section 2.6 decimal rule -->
 
 ### 4.4 Support, Admin, Audit, and Biller Catalog (`US-40` to `US-48`)
-<!-- Contributor 2: FR-6, FR-7, FR-24, FR-20, FR-25, FR-26, HC-7, FR-28, HC-8 -->
+> **US-40: Admin Manages Billers and Services**
+> * **Linked Requirement:** FR-6
+> * **Priority:** Must
+> * **Story:** As a system admin, I want to add, edit, and disable billers and their services, so that the catalog always shows the companies PayLink can currently pay.
+> * **Acceptance Criteria:**
+>   * **Given** an admin adds the biller `ElectroCo` with the service "Electricity bill", the required input field "meter number", a minimum amount of `5.00 EGP`, and a maximum amount of `10,000.00 EGP`, **When** the admin saves it, **Then** the biller is created as active and appears in the catalog.
+>   * **Given** an admin enters a minimum amount of `20.00 EGP` and a maximum amount of `10.00 EGP`, or a maximum above `10,000.00 EGP`, **When** the admin saves it, **Then** the request is rejected with a clear validation error and nothing is saved.
+>   * **Given** an active biller, **When** an admin disables it, **Then** every new payment to that biller is `Rejected` with the reason "biller disabled", while payments already in `FundsHeld`, `SentToBiller`, or `Unknown` continue their normal life cycle.
+>   * **Given** a user without the admin role, **When** they try to add, edit, or disable a biller, **Then** the request is refused and the catalog does not change.
+
+> **US-41: Customer Views Billers and Required Input Fields**
+> * **Linked Requirement:** FR-7 (Decision #16)
+> * **Priority:** Must
+> * **Story:** As a customer, I want to see the list of available billers and the input fields each one requires, so that I know what to enter before I run a bill inquiry.
+> * **Acceptance Criteria:**
+>   * **Given** `ElectroCo`, `AquaCo`, and `TopUpNet` are active, **When** the customer requests the biller list, **Then** the response contains the three billers, and each one shows its required input field (for example "meter number" for `ElectroCo` and "phone number" for `TopUpNet`) and its minimum and maximum amounts.
+>   * **Given** `AquaCo` is disabled, **When** the customer requests the biller list, **Then** `AquaCo` is not in the list.
+>   * **Given** a customer runs a bill inquiry for `ElectroCo` without the meter number, **When** the request is validated, **Then** it is refused with an error naming the missing field, no biller is called, and no payment record is created.
+
+> **US-42: Admin Edits Fees and Limits Without Redeploy**
+> * **Linked Requirement:** FR-24
+> * **Priority:** Should
+> * **Story:** As a system admin, I want to change fee and limit values without redeploying the system, so that business rules can change without a code release.
+> * **Acceptance Criteria:**
+>   * **Given** the `ElectroCo` fixed fee is `2.50 EGP`, **When** the admin changes it to `3.00 EGP`, **Then** the next inquiry for a `350.00 EGP` bill shows a fee of `3.00 EGP` and a total of `353.00 EGP`, with no restart or redeploy.
+>   * **Given** the `Basic` daily limit is `5,000.00 EGP`, **When** the admin changes it to `6,000.00 EGP`, **Then** the next `Basic` payment is checked against `6,000.00 EGP`.
+>   * **Given** a payment is already in `FundsHeld` with a fee of `2.50 EGP`, **When** the admin changes the fee to `3.00 EGP`, **Then** that payment keeps `2.50 EGP`; only new payments use `3.00 EGP`.
+>   * **Given** an admin enters a negative fee, or a minimum payment above the maximum payment, **When** the admin saves it, **Then** the change is rejected and the old value stays active.
+
+> **US-43: Support Searches a Payment by Reference**
+> * **Linked Requirement:** FR-20
+> * **Priority:** Must
+> * **Story:** As a support employee, I want to search a payment by its reference and see its full history, so that I can answer a customer who asks what happened to a payment.
+> * **Acceptance Criteria:**
+>   * **Given** a `Completed` `ElectroCo` payment of `350.00 EGP` with a fee of `2.50 EGP`, **When** support searches by its reference, **Then** the result shows the biller, amount, fee, total `352.50 EGP`, the current state, and every state change with its timestamp (`Initiated`, `FundsHeld`, `SentToBiller`, `Completed`).
+>   * **Given** the same payment, **When** support opens its history, **Then** it also shows the notification attempts and their final status (`Sent` or `Undelivered`).
+>   * **Given** a reference that does not exist, **When** support searches, **Then** the system returns a clear "payment not found" message.
+>   * **Given** a user without the support role, **When** they search by reference, **Then** the request is refused.
+
+> **US-44: Audit Log for Money Movements and Admin Actions**
+> * **Linked Requirement:** FR-25
+> * **Priority:** Must
+> * **Story:** As PayLink management, I want every money movement and every admin action to be written to an audit log with who, when, and why, so that any change can be traced and explained.
+> * **Acceptance Criteria:**
+>   * **Given** any money movement (top-up, hold, final charge, hold release, refund, commission), **When** its `Ledger` entry is saved, **Then** an audit record with the actor, timestamp, and reason is saved in the same transaction; if the audit record cannot be saved, the money movement is not saved either.
+>   * **Given** an admin or support action (disabling a biller, changing a fee from `2.50 EGP` to `3.00 EGP`, blocking an account), **When** it completes, **Then** an audit record stores the user ID, timestamp, reason, and the old and new values.
+>   * **Given** an existing audit record, **When** anyone tries to edit or delete it, **Then** the request is refused (the log is append-only).
+>   * **Given** `100` `Ledger` entries created in a test run, **When** the audit log is compared with the `Ledger`, **Then** there are exactly `100` matching audit records (`100%` coverage).
+
+> **US-45: Daily Reconciliation Report from the Settlement File**
+> * **Linked Requirement:** FR-26 (Decisions #2, #5)
+> * **Priority:** Should
+> * **Story:** As a support employee, I want a daily report that compares PayLink's payments with the biller's settlement file, so that I can find and review differences.
+> * **Acceptance Criteria:**
+>   * **Given** an `ElectroCo` settlement file for `2026-12-03` (Africa/Cairo day) listing `120` payments, and PayLink has the same `120` payments as `Completed` with the same references and bill amounts, **When** the report runs, **Then** all `120` are matched and the number of differences is `0`.
+>   * **Given** a payment is `Unknown` in PayLink and the file lists it, **When** the report runs, **Then** the payment becomes `Completed` and the report shows this change.
+>   * **Given** a payment is `Unknown`, was created before the file cutoff, and is not in the (complete) file, **When** the report runs, **Then** it becomes `Failed` and then `Refunded` automatically, and the report shows this change.
+>   * **Given** a payment was created after the file cutoff and is not in the file, **When** the report runs, **Then** it is not treated as missing and is checked in the next day's report.
+
+> **US-46: Reconciliation Differences Flagged for Support Review**
+> * **Linked Requirement:** HC-7 (Decision #5)
+> * **Priority:** Must
+> * **Story:** As a support employee, I want any difference between the settlement file and PayLink's records to be flagged in the report without an automatic change, so that I can review cases where money may have left PayLink.
+> * **Acceptance Criteria:**
+>   * **Given** the settlement file lists a `200.00 EGP` payment that PayLink has as `Failed` (or `Refunded` after its `Hold` was released), **When** the report runs, **Then** the difference is flagged for support review, and the payment state and the `Ledger` are not changed automatically.
+>   * **Given** PayLink has a payment as `Completed` and the file (cutoff after the payment time) does not list it, **When** the report runs, **Then** it is flagged for support review with no automatic change.
+>   * **Given** the file lists a bill amount of `150.00 EGP` while PayLink has `200.00 EGP` for the same reference, **When** the report runs, **Then** the difference is flagged as an amount mismatch showing both values.
+>   * **Given** a flagged difference, **When** support marks it as reviewed with a reason, **Then** its status changes to reviewed and an audit record stores the support employee ID, timestamp, and reason.
+
+> **US-47: Admin Views Daily Totals**
+> * **Linked Requirement:** FR-28 (Decision #2)
+> * **Priority:** Could
+> * **Story:** As a system admin, I want to see the daily totals of payments, fees earned, commissions paid, and failures per biller, so that I can follow the platform's daily performance.
+> * **Acceptance Criteria:**
+>   * **Given** on `2026-12-03` (Africa/Cairo day) there are `3` `Completed` `ElectroCo` payments of `350.00 EGP` each (fee `2.50 EGP` each, one made by an agent) and `1` `Failed` `AquaCo` payment, **When** the admin opens the daily totals, **Then** the totals show `3` payments worth `1,050.00 EGP`, fees earned `7.50 EGP`, commissions paid `1.00 EGP`, and failures per biller `ElectroCo = 0` and `AquaCo = 1`.
+>   * **Given** a day with no payments, **When** the admin opens the totals, **Then** all values are `0` or `0.00 EGP`, with no error.
+>   * **Given** payments in `Rejected`, `Unknown`, or `SentToBiller`, **When** the totals are calculated, **Then** they are not counted in payments value, fees earned, or commissions paid.
+>   * **Given** a user without the admin role, **When** they request the daily totals, **Then** the request is refused.
+
+> **US-48: Add a New Biller Without Changing Existing Modules**
+> * **Linked Requirement:** HC-8 / NFR-4 (Decision #9)
+> * **Priority:** Must
+> * **Story:** As PayLink management, I want a new biller to be added only through a new integration and configuration, so that existing modules stay unchanged and the risk of breaking money logic is low.
+> * **Acceptance Criteria:**
+>   * **Given** a new biller (for example `NetCo`, the documented extension) is added with one new adapter, its configuration (fee rule, limits, required fields), and its tests, **When** the change is reviewed, **Then** the diff contains only the Biller Integration module, configuration files, and new tests; no file in the Accounts, Payments, Fees, or Notifications modules is changed.
+>   * **Given** the new biller is configured as active, **When** a customer requests the biller list, **Then** it appears with its required fields, and a payment to it follows the same life cycle (section 2.5) using its configured fee rule.
+>   * **Given** the existing automated tests, **When** they run after the new biller is added, **Then** all of them pass without any change.
 
 ---
 
