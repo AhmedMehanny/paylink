@@ -225,7 +225,90 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 >   * **Given** `NetCo`'s return confirmation file rejects a subscriber record in the batch, **When** processed, **Then** the payment transitions to `Failed` and `Refunded`, releasing the held funds back to `AvailableBalance`.
 
 ### 4.3 Fees, Fraud, and Notifications (`US-31` to `US-39`)
-<!-- Contributor 2: FR-16 (fees), FR-16 (promotion), FR-17, FR-19, FR-21, FR-22, FR-23, HC-5, Section 2.6 decimal rule -->
+> **US-31: Service Fee Calculation (Fixed, Percentage, Tiered)**
+> * **Linked Requirement:** FR-16
+> * **Priority:** Must
+> * **Story:** As a customer, I want the service fee to be calculated by clear rules per biller type, so that I see the exact fee and total before I pay.
+> * **Acceptance Criteria:**
+>   * **Given** an `ElectroCo` or `AquaCo` bill of `350.00 EGP`, **When** the fee is calculated, **Then** the fee is a fixed `2.50 EGP` and the total is `352.50 EGP`.
+>   * **Given** a `TopUpNet` top-up of `100.00 EGP`, **When** the fee is calculated, **Then** the fee is `1.5%` = `1.50 EGP` and the total is `101.50 EGP`.
+>   * **Given** a `TopUpNet` top-up of `50.00 EGP` (`1.5%` = `0.75 EGP`), **When** the fee is calculated, **Then** the fee is `1.00 EGP` (minimum fee) and the total is `51.00 EGP`.
+>   * **Given** an internet bill (tiered fee, `NetCo`) of `200.00 EGP`, **When** the fee is calculated, **Then** the fee is `2.00 EGP`.
+>   * **Given** an internet bill (tiered fee, `NetCo`) of `200.01 EGP`, **When** the fee is calculated, **Then** the fee is `4.00 EGP`.
+
+> **US-32: Promotion Period (Zero Fee for One Biller)**
+> * **Linked Requirement:** FR-16 (Decision #6)
+> * **Priority:** Must
+> * **Story:** As a system admin, I want to set one promotion with a start date and an end date for one biller, so that customers pay a fee of `0.00 EGP` for that biller during the campaign.
+> * **Acceptance Criteria:**
+>   * **Given** a promotion for `AquaCo` from `2026-12-01` to `2026-12-07` (both dates inclusive, Africa/Cairo time), **When** a customer pays a `200.00 EGP` `AquaCo` bill on `2026-12-01`, `2026-12-03`, or `2026-12-07`, **Then** the fee is `0.00 EGP` and the total is `200.00 EGP`.
+>   * **Given** the same promotion, **When** a customer pays an `AquaCo` bill on `2026-11-30` or `2026-12-08`, or an `ElectroCo` bill on `2026-12-03`, **Then** the normal fee of `2.50 EGP` applies.
+>   * **Given** the promotion is stored as one record (one biller, one start date, one end date), **When** an admin saves a promotion with an end date earlier than the start date (e.g., start `2026-12-01`, end `2026-11-30`), **Then** the system rejects it; **And** a one-day promotion (start = end) is accepted.
+
+> **US-33: Agent Payment and 40% Commission**
+> * **Linked Requirement:** FR-17 (Decisions #7, #10, #15)
+> * **Priority:** Should
+> * **Story:** As an agent, I want to pay a bill on behalf of a customer from the customer's wallet and earn a commission, so that I am paid for serving customers at my terminal.
+> * **Acceptance Criteria:**
+>   * **Given** an agent pays a `350.00 EGP` `ElectroCo` bill (fee `2.50 EGP`) for a customer, **When** the payment reaches `Completed`, **Then** a commission of `40%` × `2.50` = `1.00 EGP` is credited to the agent's `Wallet` through a `Ledger` entry.
+>   * **Given** an agent pays a `111.33 EGP` `TopUpNet` top-up (fee `1.67 EGP` after rounding), **When** the payment reaches `Completed`, **Then** the commission is `0.668` rounded half-up to `0.67 EGP`.
+>   * **Given** an agent payment is in `SentToBiller`, `Unknown`, `Failed`, `Rejected`, or `Refunded`, **When** the commission is checked, **Then** no commission is credited (only `Completed` pays commission).
+>   * **Given** a promotion makes the fee `0.00 EGP`, **When** an agent payment completes, **Then** the commission is `0.00 EGP` (40% of the fee actually charged).
+
+> **US-34: Velocity Rule (More Than 5 Payments in 60 Seconds)**
+> * **Linked Requirement:** FR-19 (Decisions #3, #4)
+> * **Priority:** Should
+> * **Story:** As PayLink management, I want an account that makes more than 5 payments in 60 seconds to be blocked for 10 minutes, so that bots and abuse cannot drain a wallet quickly.
+> * **Acceptance Criteria:**
+>   * **Given** an account made `5` payment attempts within `60 seconds` and all `5` were processed normally, **When** it makes a 6th attempt inside the same window, **Then** the 6th attempt is `Rejected` with the reason "too many payments" and the account is blocked for `10 minutes`.
+>   * **Given** an account blocked by the velocity rule at `12:00:00`, **When** it tries to pay at `12:05:00`, **Then** the payment is `Rejected` with the reason "account blocked" and the block is not extended; **And When** it tries at `12:10:01`, **Then** the payment is accepted for normal processing.
+>   * **Given** attempts counted for the velocity rule, **When** an attempt was `Rejected` (e.g., insufficient funds or single-payment limit), **Then** it still counts; **And** a repeated request with the same `IdempotencyKey`, or an attempt rejected only because the account is already blocked, is not counted.
+>   * **Given** the fraud checks run as a chain, **When** a payment arrives, **Then** the order is: account blocked, single-payment limit (`5.00` to `10,000.00 EGP`), velocity, daily limit; the chain stops at the first failing rule and returns one clear reason.
+
+> **US-35: Support Blocks and Unblocks an Account**
+> * **Linked Requirement:** FR-21 (Decisions #12, #14)
+> * **Priority:** Should
+> * **Story:** As a support employee, I want to block and unblock a customer account, so that I can stop suspicious activity or restore a legitimate customer.
+> * **Acceptance Criteria:**
+>   * **Given** an active account, **When** support blocks it and enters a reason, **Then** the wallet status becomes `Blocked` and every new payment is `Rejected` with the reason "account blocked", while existing payments are not changed; **And** a block without a reason is refused.
+>   * **Given** a `Blocked` account (blocked by support, or by the velocity rule less than `10 minutes` ago), **When** support unblocks it, **Then** the next `50.00 EGP` payment is accepted for normal processing immediately.
+>   * **Given** any block or unblock action, **When** it is saved, **Then** an audit record stores the support employee ID, timestamp, and reason; **And** a user without the support role is refused and the status does not change.
+
+> **US-36: SMS and Push Notification on Completion and Failure**
+> * **Linked Requirement:** FR-22
+> * **Priority:** Must
+> * **Story:** As a customer, I want an SMS and a push message when my payment completes or fails, so that I always know what happened to my money.
+> * **Acceptance Criteria:**
+>   * **Given** a `350.00 EGP` `ElectroCo` payment (total `352.50 EGP`) reaches `Completed`, **When** the notification step runs, **Then** the customer receives one SMS and one push message containing the biller name, the total `352.50 EGP`, and the payment reference.
+>   * **Given** an `AquaCo` payment reaches `Failed` after the biller returns an error code, **When** the notification step runs, **Then** the customer receives an SMS and a push message with a clear failure reason and a note that the held amount was released.
+>   * **Given** a notification is sent or fails, **When** the payment state and `Ledger` are checked, **Then** the notification outcome never changes the payment state or any `Ledger` entry.
+
+> **US-37: Notification Retry and `Undelivered` Status**
+> * **Linked Requirement:** FR-23 (Decision #13)
+> * **Priority:** Should
+> * **Story:** As a support employee, I want failed SMS and email notifications to be retried 3 times and then marked `Undelivered`, so that temporary provider problems do not lose messages and permanent ones are visible.
+> * **Acceptance Criteria:**
+>   * **Given** the first SMS attempt fails and the 2nd attempt succeeds, **When** delivery is confirmed, **Then** the notification is marked `Sent` and no further attempts are made.
+>   * **Given** the first attempt and all `3` retries fail (`4` attempts in total), **When** the last retry ends, **Then** the notification is marked `Undelivered`, no further attempt is made, and support sees each attempt with its time and the final `Undelivered` status in the payment history.
+>   * **Given** the retry interval, **When** the system is configured, **Then** the interval is a configuration value and is not hard-coded.
+
+> **US-38: SMS Provider Outage Does Not Affect Payment Completion**
+> * **Linked Requirement:** HC-5
+> * **Priority:** Must
+> * **Story:** As a customer, I want my payment to complete even if the SMS provider is down, so that a notification problem never blocks or reverses my payment.
+> * **Acceptance Criteria:**
+>   * **Given** the SMS provider is down and `ElectroCo` confirms a `350.00 EGP` payment (total `352.50 EGP`), **When** the payment is processed, **Then** the payment reaches `Completed`, the `Hold` becomes a final charge in the `Ledger`, and the fee (and any commission) is recorded.
+>   * **Given** the SMS provider stays down, **When** the `3` retries are used, **Then** the SMS is marked `Undelivered` while the payment stays `Completed`.
+>   * **Given** the SMS fails and the push service works, **When** the notification step runs, **Then** the push message is still delivered (each channel is independent).
+
+> **US-39: Exact Decimal Money and Rounding Rule**
+> * **Linked Requirement:** Section 2.6 (Rounding) (Decision #10)
+> * **Priority:** Must
+> * **Story:** As PayLink management, I want all money to use exact decimal arithmetic with one rounding rule, so that no fee, commission, or balance has a floating-point error.
+> * **Acceptance Criteria:**
+>   * **Given** any money value (amount, fee, commission, balance, `Ledger` entry), **When** it is stored, calculated, or returned, **Then** it is an exact decimal with `2` decimal places, never floating point; **And** `0.10 + 0.20` equals exactly `0.30`, and the sum of `1,000` `Ledger` entries of `0.10 EGP` is exactly `100.00 EGP`.
+>   * **Given** a `TopUpNet` top-up of `103.00 EGP`, **When** the fee is calculated (`1.5%` = `1.545`), **Then** it is rounded half-up once, at the end, to `1.55 EGP` (not `1.54`) and the total is `104.55 EGP`.
+>   * **Given** a `TopUpNet` top-up of `33.33 EGP`, **When** the fee is calculated (`1.5%` = `0.49995`), **Then** it is rounded to `0.50 EGP` first and then the minimum fee applies, so the fee is `1.00 EGP`.
 
 ### 4.4 Support, Admin, Audit, and Biller Catalog (`US-40` to `US-48`)
 <!-- Contributor 2: FR-6, FR-7, FR-24, FR-20, FR-25, FR-26, HC-7, FR-28, HC-8 -->
