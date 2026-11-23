@@ -402,16 +402,18 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 ---
 
 ## 5. Non-Functional Requirements (NFRs)
-<!-- Contributor 2: Fill in at least 6 measurable NFRs from Section 3.3 of the brief -->
+## 5. Non-Functional Requirements (NFRs)
 
 | ID | Quality Attribute | Target Metric | Measurement Method |
 | :--- | :--- | :--- | :--- |
-| NFR-1 | Correctness | | |
-| NFR-2 | Performance | | |
-| NFR-3 | Resilience | | |
-| NFR-4 | Modifiability | | |
-| NFR-5 | Auditability | | |
-| NFR-6 | Testability | | |
+| NFR-1 | Correctness | `0` double charges and `0` negative balances. Every payment has exactly `1` final-charge `Ledger` entry, and `AvailableBalance` never drops below `0.00 EGP`. | Automated concurrency and duplicate tests run in CI: two concurrent payments on a wallet that covers only one (HC-4); `50` repeats of the same `IdempotencyKey` (HC-1); duplicate `TopUpNet` callbacks (HC-6). After each test, count final-charge `Ledger` entries per payment and check the minimum balance. |
+| NFR-2 | Performance | `100` payments per second sustained for `60 seconds` (`6,000` payments) against the mock billers, with `0` server errors (HTTP 5xx) and with NFR-1 still holding after the run. | Load-test script (for example k6 or Locust) against the mock billers. The report states the measured rate, the number of errors, and the result of the balance check on all test wallets. |
+| NFR-3 | Resilience | When one biller is down, payments to the other billers continue: `100%` of `AquaCo` and `TopUpNet` test payments reach their expected state within their normal response time (`AquaCo` `2` to `4` seconds). Payments to the failed biller become `Unknown` after `10 seconds` and their funds stay held. | Automated integration test: stop (or make unresponsive) the `ElectroCo` mock, then send `50` `AquaCo` and `50` `TopUpNet` payments plus `5` `ElectroCo` payments. Check the final states and the timings. |
+| NFR-4 | Modifiability | Adding a biller (or applying the `ElectroCo` v2 change) changes `0` files in the Accounts, Payments, Fees, and Notifications modules. Only the Biller Integration module, configuration, and new tests change. | `git diff --name-only` between the commit before and after the change, checked against the module folders. The list of changed files is attached to the report (see US-48). |
+| NFR-5 | Auditability | `100%` of money movements have an audit record with who, when, and why. | Automated test: create `100` `Ledger` entries (top-ups, holds, charges, releases, refunds, commissions), then compare the `Ledger` with the audit log. Expect exactly `100` matching records (see US-44). |
+| NFR-6 | Testability | At least `70%` line coverage on domain logic, and at least `1` automated test for each of the `8` hard cases (HC-1 to HC-8). | Coverage report produced by the CI pipeline on every push. The pipeline fails below `70%`. The hard-case tests are listed by name in the report. |
+
+**Traceability:** NFR-1 ↔ US-06, US-12, US-16; NFR-3 ↔ US-13, US-38; NFR-4 ↔ US-48; NFR-5 ↔ US-44; NFR-6 ↔ HC-1 to HC-8.
 
 ---
 
@@ -426,19 +428,25 @@ Because PayLink holds customer funds in digital wallets, strict financial integr
 ---
 
 ## 7. Questions, Ambiguities, and Decisions
-<!-- Contributor 2: Fill in remaining ambiguities discovered in the brief and team decisions -->
+
 
 | # | Question / Ambiguity | Decision | Decided By |
 | :--- | :--- | :--- | :--- |
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
-| 4 | | | |
-| 5 | | | |
-| 6 | | | |
-| 7 | | | |
-| 8 | Does a post-completion refund (`FR-27` / `US-19`) recover funds from the biller as well, or reimburse from PayLink's settlement wallet only? | | Team |
-| 9 | Will PayLink implement the optional `NetCo` daily batch CSV biller (`US-20`) in Phase 2? | | Team |
-| 10 | | | |
+| 1 | Does the daily limit count the bill amount alone, or the amount plus the fee? | Bill amount only (without the fee), consistent with the single-payment limit. It sums `amount` of the day's payments in `FundsHeld`, `SentToBiller`, `Unknown`, and `Completed`, and excludes `Failed`, `Rejected`, and `Refunded`. | Contributor 2 |
+| 2 | Does "day" start at 00:00 Cairo time, or is it the last 24 hours? | Calendar day in `Africa/Cairo` starting at `00:00`. Timestamps are stored in UTC and the timezone is a configuration value (no fixed `+2` offset). | Contributor 2 |
+| 3 | Do `Rejected` payments count in the velocity rule? | Yes, every attempt counts, except (a) a repeat of an earlier `IdempotencyKey` and (b) an attempt rejected only because the account is already blocked (it does not extend the block). | Contributor 2 |
+| 4 | Which check runs first: velocity or the daily limit? | Chain order: account blocked, single-payment limit (`5.00` to `10,000.00 EGP`), velocity, daily limit. The chain stops at the first failing rule. The order is a configuration value. | Contributor 2 |
+| 5 | If reconciliation moves a payment from `Unknown` to `Failed`, is the `Hold` released automatically? | Yes, but only when the payment is `Unknown`, was created before the settlement file cutoff, and is missing from a complete file: it becomes `Failed` then `Refunded` and appears in the report. Any other difference (for example PayLink has `Failed` but the biller has the payment, or PayLink has `Completed` but the biller does not) is flagged for support with no automatic action (HC-7). | Contributor 2 |
+| 6 | What if a promotion is set on more than one biller by mistake? | Impossible by design: the promotion is a single record (one biller, one start date, one end date). Validation: start date is not after end date, so a one-day promotion is allowed. | Contributor 2 |
+| 7 | If the fee is `0.00 EGP` because of a promotion, is the agent commission `0.00 EGP`? | Yes. Commission is `40%` of the fee actually charged. | Contributor 2 |
+| 8 | Does a refund of a `Completed` payment (`FR-27` / `US-19`) also recover funds from the biller, or reimburse from PayLink's settlement wallet only? | PayLink's side only: the customer is reimbursed by PayLink, and contacting the biller is out of scope (the biller contracts have no reversal API). The refund is a separate `Refund` record linked to the payment (`Completed` stays final), with reversing `Ledger` entries, support approval, and an audit record. Only the bill amount is refunded, not the fee (configurable). | Team |
+| 9 | Will PayLink implement the optional `NetCo` daily batch CSV biller (`US-20`) in Phase 2? | No. `NetCo` is documented as a possible extension only, and may serve as the new-biller example for HC-8. | Team |
+| 10 | How are percentage fees rounded (for example `1.5%` for mobile)? | `ROUND_HALF_UP` to `2` decimal places, once at the end, then the `1.00 EGP` minimum fee applies. The same rule applies to the agent commission. Example: `103.00 EGP` gives `1.545`, rounded to `1.55`. | Contributor 2 |
 | 11 | What exact input validation rules apply to Egyptian mobile numbers (`010/011/012/015`, 11 digits) and National IDs (14 digits) in `US-01`? | Accepted: 11-digit Egyptian mobile starting with `010`, `011`, `012`, or `015`, and 14-digit numeric National ID. | Contributor 1 |
-| 12 | When an account is `Blocked` (either by support or by the 10-minute `Velocity` rule), does the block prevent only bill payments (`Payments`) or also wallet top-ups (`Top-ups`)? | | Team |
+| 12 | When an account is `Blocked` (by support or by the 10-minute `Velocity` rule), does the block stop only bill payments, or also top-ups and tier upgrades? | **Proposed, needs team approval:** the block stops bill payments only (as written in US-34 and US-35). If approved, criterion 2 of `US-02` (upgrade rejected while `Blocked`) must be changed or removed. | Pending (Team) |
+| 13 | What is the interval between notification retries? (The brief gives only the count: `3` retries.) | A configuration value. The team picks the default. | Contributor 2 |
+| 14 | Can support unblock an account blocked by the velocity rule before the `10 minutes` end? | Yes, and the action is written to the audit log. | Contributor 2 |
+| 15 | For an agent payment (`US-33`), which wallet is charged? | **Proposed, needs team approval:** the customer's wallet pays the bill and the fee. The agent only earns the commission. The brief does not say. | Pending (Team) |
+| 16 | What are the required input field names for each biller? (The brief names only meter number and phone number.) | Fields are defined in the configuration of each biller (for example "meter number" for `ElectroCo` and "phone number" for `TopUpNet`). The team chooses the field for `AquaCo`. | Contributor 2 |
+| 17 | If an admin changes a fee or limit, are payments already in `FundsHeld` affected? | No. The fee is fixed when the `Hold` is created. New values apply to new payments only. | Contributor 2 |
+| 18 | Does the single-payment limit (`5.00` to `10,000.00 EGP`) apply to the bill amount or to the total with the fee? | **Proposed, needs team approval:** the bill amount, consistent with decision #1. | Pending (Team) |
