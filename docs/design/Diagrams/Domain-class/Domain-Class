@@ -4,7 +4,7 @@ direction TB
 
 class Account {
   +String accountId
-  +String accountType
+  +AccountType accountType
   +AccountStatus status
   +DateTime createdAt
   +DateTime blockedUntil
@@ -23,15 +23,12 @@ class Customer {
 }
 
 class Agent {
-  +String agentId
   +String shopName
   +depositCash()
   +earnCommission()
 }
 
-class SystemAccount {
-  +String accountId
-}
+class SystemAccount
 
 class Wallet {
   +String walletId
@@ -57,18 +54,18 @@ class LedgerEntry {
   +String paymentId
   +String refundRequestId
   +String commissionId
-  +String entryType
-  +String balanceBucket
+  +EntryType entryType
+  +BalanceBucket balanceBucket
   +Decimal amount
-  +String direction
+  +Direction direction
   +DateTime createdAt
   +String description
 }
 
 class Payment {
   +String paymentId
-  +String customerId
-  +String agentId
+  +String customerAccountId
+  +String agentAccountId
   +String serviceId
   +String billerId
   +String walletId
@@ -102,15 +99,16 @@ class Hold {
   +Decimal amount
   +DateTime createdAt
   +DateTime releasedAt
-  +String status
+  +HoldStatus status
   +reserve()
   +release()
   +finalize()
 }
 
 class RefundRequest {
-  +String refundId
+  +String refundRequestId
   +String paymentId
+  +String reviewedByStaffId
   +Decimal refundAmount
   +String reason
   +String status
@@ -154,6 +152,7 @@ class BillerService {
 }
 
 class ServiceField {
+  +String serviceId
   +String fieldName
   +String label
   +String type
@@ -174,6 +173,7 @@ class FeeRule {
 
 class FeeTier {
   +String feeTierId
+  +String feeRuleId
   +Decimal fromAmount
   +Decimal toAmount
   +Decimal feeAmount
@@ -192,7 +192,7 @@ class Promotion {
 
 class Commission {
   +String commissionId
-  +String agentId
+  +String agentAccountId
   +String paymentId
   +Decimal feeCharged
   +Decimal commissionAmount
@@ -226,7 +226,7 @@ class Notification {
   +String paymentId
   +String channel
   +String message
-  +String status
+  +NotificationStatus status
   +int retryCount
   +DateTime createdAt
   +DateTime sentAt
@@ -245,6 +245,7 @@ class AuditRecord {
   +String auditRecordId
   +ActorType actorType
   +String actorId
+  +String accountId
   +String action
   +String entityType
   +String entityId
@@ -339,6 +340,13 @@ class AccountStatus {
   Blocked
 }
 
+class AccountType {
+  <<enumeration>>
+  Customer
+  Agent
+  System
+}
+
 class FeeType {
   <<enumeration>>
   FIXED
@@ -351,6 +359,26 @@ class ActorType {
   ACCOUNT
   STAFF
   SYSTEM
+}
+
+class EntryType {
+  <<enumeration>>
+}
+
+class BalanceBucket {
+  <<enumeration>>
+}
+
+class Direction {
+  <<enumeration>>
+}
+
+class HoldStatus {
+  <<enumeration>>
+}
+
+class NotificationStatus {
+  <<enumeration>>
 }
 
 Account <|-- Customer
@@ -367,10 +395,10 @@ Agent "0..1" -- "0..*" Payment : assists_with
 Wallet "1" -- "0..*" Payment : pays_from
 
 Payment "1" *-- "0..1" Hold : has
-Payment "1" *-- "0..1" RefundRequest : may_have
+Payment "1" *-- "0..*" RefundRequest : may_have
 Payment "0..1" -- "0..1" IdempotencyKey : identified_by
 Account "1" -- "0..*" IdempotencyKey : owns
-Payment "1" -- "0..*" LedgerEntry : produces
+Payment "0..1" -- "0..*" LedgerEntry : produces
 Payment "1" *-- "0..*" PaymentEvent : records_history
 
 Biller "1" -- "0..*" Payment : processes
@@ -386,7 +414,7 @@ SettlementFile "1" *-- "0..*" SettlementRecord : contains
 SettlementFile "1" -- "0..1" Reconciliation : reconciled_through
 Reconciliation "1" -- "0..*" ReconciliationPayment : contains
 Payment "1" -- "0..*" ReconciliationPayment : checked_in
-SettlementRecord "1" -- "0..*" ReconciliationPayment : compared_with
+SettlementRecord "0..1" -- "0..*" ReconciliationPayment : compared_with
 
 Biller "1" -- "0..*" BillerCallback : receives
 Payment "0..1" -- "0..*" BillerCallback : related_callbacks
@@ -398,7 +426,7 @@ Account "1" -- "0..*" Notification : receives
 Payment "0..1" -- "0..*" Notification : triggers
 
 StaffUser "1" -- "0..*" RefundRequest : reviews
-Account "0..1" -- "0..*" AuditRecord : may_perform
+Account "0..1" -- "0..*" AuditRecord : affected_account
 StaffUser "0..1" -- "0..*" AuditRecord : may_perform
 Payment "0..1" -- "0..*" AuditRecord : audited
 LedgerEntry "0..1" -- "0..*" AuditRecord : audited
@@ -410,5 +438,13 @@ Payment "0..1" -- "0..*" FraudEvaluation : checked_by
 Payment --> PaymentStatus
 Wallet --> WalletTier
 Account --> AccountStatus
+Account --> AccountType
 FeeRule --> FeeType
 AuditRecord --> ActorType
+LedgerEntry --> EntryType
+LedgerEntry --> BalanceBucket
+LedgerEntry --> Direction
+Hold --> HoldStatus
+Notification --> NotificationStatus
+
+note for AuditRecord "actorId refers to Account or StaffUser depending on actorType. accountId identifies the affected account."

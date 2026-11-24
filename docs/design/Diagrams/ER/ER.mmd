@@ -45,7 +45,7 @@ LIMIT_CONFIG {
 LEDGER_ENTRY {
     string ledger_entry_id PK
     string wallet_id FK
-    string payment_id FK
+    string payment_id FK "Nullable"
     string refund_request_id FK
     string commission_id FK
     string entry_type
@@ -90,9 +90,9 @@ HOLD {
 }
 
 REFUND_REQUEST {
-    string refund_id PK
-    string payment_id FK, UK
-    string support_employee_id FK "Nullable"
+    string refund_request_id PK
+    string payment_id FK
+    string reviewed_by_staff_id FK "Nullable"
     decimal refund_amount
     string reason
     string status
@@ -204,7 +204,7 @@ RECONCILIATION {
 RECONCILIATION_PAYMENT {
     string reconciliation_id PK, FK
     string payment_id PK, FK
-    string settlement_record_id FK
+    string settlement_record_id FK "Nullable"
     string result_status
     string discrepancy_type
     boolean automatic_action_taken
@@ -232,7 +232,7 @@ BILLER_CALLBACK {
 NOTIFICATION {
     string notification_id PK
     string account_id FK
-    string payment_id FK
+    string payment_id FK "Nullable"
     string channel
     string message
     string status
@@ -252,8 +252,8 @@ AUDIT_RECORD {
     string actor_type
     string actor_id
     string account_id FK "Nullable"
-    string payment_id FK
-    string ledger_entry_id FK
+    string payment_id FK "Nullable"
+    string ledger_entry_id FK "Nullable"
     string action
     string entity_type
     string entity_id
@@ -274,7 +274,7 @@ FRAUD_EVALUATION {
     string evaluation_id PK
     string fraud_rule_id FK
     string account_id FK
-    string payment_id FK
+    string payment_id FK "Nullable"
     boolean triggered
     datetime evaluated_at
     datetime block_until
@@ -295,7 +295,7 @@ CUSTOMER ||--o{ PAYMENT : initiates
 AGENT o|--o{ PAYMENT : assists_with
 
 PAYMENT ||--o| HOLD : has
-PAYMENT ||--o| REFUND_REQUEST : may_receive
+PAYMENT ||--o{ REFUND_REQUEST : may_receive
 PAYMENT ||--o{ LEDGER_ENTRY : generates
 PAYMENT ||--o{ PAYMENT_EVENT : records
 
@@ -336,11 +336,29 @@ STAFF_USER o|--o{ REFUND_REQUEST : reviews
 ACCOUNT ||--o{ NOTIFICATION : receives
 PAYMENT o|--o{ NOTIFICATION : triggers
 
-ACCOUNT o|--o{ AUDIT_RECORD : may_perform
-STAFF_USER o|--o{ AUDIT_RECORD : may_perform
+ACCOUNT o|--o{ AUDIT_RECORD : affected_account
 PAYMENT o|--o{ AUDIT_RECORD : audited
 LEDGER_ENTRY o|--o{ AUDIT_RECORD : audited
 
 FRAUD_RULE ||--o{ FRAUD_EVALUATION : evaluates
 ACCOUNT ||--o{ FRAUD_EVALUATION : evaluated_for
 PAYMENT o|--o{ FRAUD_EVALUATION : checked_by
+
+%% Composite UNIQUE constraints:
+%% IDEMPOTENCY_KEY: UNIQUE(account_id, key_value)
+%% BILLER_CALLBACK: UNIQUE(biller_id, external_reference, event_type)
+
+%% AUDIT_RECORD.actor_id refers to ACCOUNT or STAFF_USER
+%% depending on actor_type. It is not a direct FK.
+%% AUDIT_RECORD.account_id identifies the affected account.
+
+%% Allowed enum values:
+%% ACCOUNT.account_type: CUSTOMER, AGENT, SYSTEM
+%% ACCOUNT.status: ACTIVE, BLOCKED
+%% PAYMENT.status: INITIATED, FUNDS_HELD, REJECTED,
+%% SENT_TO_BILLER, COMPLETED, FAILED, UNKNOWN, REFUNDED
+%% LEDGER_ENTRY.balance_bucket: AVAILABLE, HELD
+%% LEDGER_ENTRY.direction: CREDIT, DEBIT
+%% LEDGER_ENTRY.entry_type: Define according to transaction types.
+%% HOLD.status: Define allowed hold statuses.
+%% NOTIFICATION.status: Define allowed notification statuses.
