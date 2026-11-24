@@ -1,0 +1,123 @@
+@startuml
+
+title PayLink - Payment State Diagram
+
+top to bottom direction
+
+hide empty description
+
+state "Initiated" as Initiated
+state "FundsHeld" as FundsHeld
+state "SentToBiller" as SentToBiller
+state "Completed\n(Final)" as Completed
+state "Failed" as Failed
+state "Unknown" as Unknown
+state "Rejected\n(Final)" as Rejected
+state "Refunded\n(Final)" as Refunded
+
+[*] --> Initiated : Payment request created
+
+Initiated --> FundsHeld : Fraud and limit checks pass\n[ Sufficient available balance ]
+
+Initiated --> Rejected : Fraud / limit check fails\nor insufficient balance
+
+FundsHeld --> SentToBiller : Payment request dispatched
+
+SentToBiller --> Completed : Biller confirms payment
+
+SentToBiller --> Failed : Biller explicitly refuses payment
+
+SentToBiller --> Unknown : No response within 10 seconds\n[ Live biller timeout ]
+
+Unknown --> Completed : Later confirmation\n[ Callback / Retry / Reconciliation ]
+
+Unknown --> Failed : Definitive failure\n[ Biller refusal / Confirmed non-receipt ]
+
+Failed --> Refunded : Automatic release of held funds
+
+Completed --> [*]
+Rejected --> [*]
+Refunded --> [*]
+
+note right of Initiated
+  Payment request is created.
+  Fraud, account, limit and
+  balance checks are pending.
+end note
+
+note right of FundsHeld
+  Total payment amount
+  (bill + fee) is reserved.
+
+  Available balance decreases.
+  Held balance increases.
+end note
+
+note right of SentToBiller
+  Payment request is sent
+  using the external reference ID.
+
+  Supports synchronous responses
+  and asynchronous callbacks.
+end note
+
+note right of Unknown
+  Funds remain HELD.
+  No automatic refund is allowed.
+
+  Retry schedule:
+  - After 1 minute
+  - After 5 minutes
+  - After 15 minutes
+
+  If all retries are inconclusive,
+  remain Unknown until daily
+  reconciliation.
+
+  Reconciliation can confirm
+  success or confirmed non-receipt.
+end note
+
+note right of Failed
+  Definitive payment failure.
+
+  Held funds are waiting
+  for automatic release.
+end note
+
+note right of Refunded
+  Held funds are returned
+  to the available balance.
+
+  A Ledger release entry
+  is recorded.
+end note
+
+note bottom of Completed
+  Terminal state.
+
+  Post-completion refunds are
+  handled separately through
+  a Refund record and do not
+  change this payment state.
+end note
+
+note bottom of Rejected
+  Terminal state.
+  No funds are held.
+end note
+
+note bottom of Refunded
+  Terminal state.
+  No further payment transitions.
+end note
+
+note as CallbackRule
+  Duplicate callbacks are ignored
+  and logged.
+
+  They must not modify payment
+  state or wallet balances.
+end note
+
+@enduml
