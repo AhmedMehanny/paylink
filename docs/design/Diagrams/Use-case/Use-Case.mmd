@@ -1,0 +1,73 @@
+
+flowchart LR
+    Customer([Customer])
+    Agent([Agent])
+    Support([Support Employee])
+    Admin([System Admin])
+    Management([PayLink Management])
+    Biller([External Biller])
+    Bank([Bank / Card Provider])
+    Notify([Notification Provider])
+
+    subgraph PayLink["PayLink System"]
+        direction TB
+
+        subgraph Accounts["Accounts & Wallet"]
+            A1([Manage Account])
+            A2([Manage Wallet])
+        end
+
+        subgraph Payments["Bill Payments"]
+            P1([Pay Bill])
+            P2([Pay on Behalf of Customer])
+            P3([Track Payment])
+        end
+
+        subgraph Integration["Biller Integration"]
+            I1([Integrate with Billers])
+            I2([Process Callbacks])
+            I3([Reconcile Settlements])
+        end
+
+        subgraph SupportFraud["Support & Fraud"]
+            S1([Manage Refunds])
+            S2([Manage Fraud & Accounts])
+        end
+
+        subgraph AdminReports["Administration & Reporting"]
+            M1([Manage System Settings])
+            M2([View Reports])
+        end
+
+        subgraph Notifications["Notifications"]
+            N1([Send Notifications])
+        end
+    end
+
+    Customer --- A1
+    Customer --- A2
+    Customer --- P1
+    Customer --- P3
+
+    Agent --- P2
+    Agent --- P3
+
+    Support --- S1
+    Support --- S2
+    Support --- P3
+
+    Admin --- M1
+    Admin --- M2
+
+    Management --- M2
+    Biller --- I1
+    Biller --- I2
+    Bank --- A2
+    Notify --- N1
+
+    style Accounts fill:#E0F2FE,stroke:#2563EB,color:#1E293B
+    style Payments fill:#DCFCE7,stroke:#16A34A,color:#1E293B
+    style Integration fill:#F3E8FF,stroke:#9333EA,color:#1E293B
+    style SupportFraud fill:#FCE7F3,stroke:#DB2777,color:#1E293B
+    style AdminReports fill:#FEF3C7,stroke:#D97706,color:#1E293B
+    style Notifications fill:#FFE4E6,stroke:#E11D48,color:#1E293B

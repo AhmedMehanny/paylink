@@ -1,0 +1,28 @@
+
+flowchart LR
+    Customer([Customer])
+    Agent([Agent])
+    Bank([Bank / Card Provider])
+
+    subgraph Accounts["Accounts & Wallet"]
+        direction TB
+        UC1([Register Account])
+        UC2([Request KYC Verification])
+        UC3([View Wallet Balance])
+        UC4([View Transaction History])
+        UC5([Top Up Wallet])
+        UC6([Deposit Cash for Customer])
+        UC7([Upgrade Wallet Tier])
+    end
+
+    Customer --- UC1
+    Customer --- UC2
+    Customer --- UC3
+    Customer --- UC4
+    Customer --- UC5
+    Customer --- UC7
+
+    Agent --- UC6
+    Bank --- UC5
+
+    style Accounts fill:#E0F2FE,stroke:#2563EB,color:#1E293B

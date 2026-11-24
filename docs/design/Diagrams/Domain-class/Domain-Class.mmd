@@ -7,6 +7,8 @@ class Account {
   +String accountType
   +AccountStatus status
   +DateTime createdAt
+  +DateTime blockedUntil
+  +String blockReason
   +block()
   +unblock()
 }
@@ -27,24 +29,36 @@ class Agent {
   +earnCommission()
 }
 
+class SystemAccount {
+  +String accountId
+}
+
 class Wallet {
   +String walletId
   +WalletTier tier
-  +Decimal availableBalance
-  +Decimal heldBalance
-  +Decimal dailyLimit
-  +Decimal singlePaymentLimit
-  +getAvailableBalance()
-  +getHeldBalance()
+  +int version
+  +String currency
+  +getAvailableBalance() Decimal
+  +getHeldBalance() Decimal
   +upgradeTier()
   +topUp()
+}
+
+class LimitConfig {
+  +WalletTier tier
+  +Decimal dailyLimit
+  +Decimal minPayment
+  +Decimal maxPayment
 }
 
 class LedgerEntry {
   +String ledgerEntryId
   +String walletId
   +String paymentId
+  +String refundRequestId
+  +String commissionId
   +String entryType
+  +String balanceBucket
   +Decimal amount
   +String direction
   +DateTime createdAt
@@ -53,15 +67,25 @@ class LedgerEntry {
 
 class Payment {
   +String paymentId
+  +String customerId
+  +String agentId
+  +String serviceId
   +String billerId
   +String walletId
+  +String feeRuleId
+  +String promotionId
   +Decimal billAmount
   +Decimal feeAmount
   +Decimal totalAmount
   +PaymentStatus status
   +String subscriberNumber
   +String externalReference
+  +String failureReason
+  +String errorCode
+  +int retryCount
+  +DateTime nextRetryAt
   +DateTime createdAt
+  +DateTime updatedAt
   +initiate()
   +reserveFunds()
   +sendToBiller()
@@ -84,10 +108,9 @@ class Hold {
   +finalize()
 }
 
-class Refund {
+class RefundRequest {
   +String refundId
   +String paymentId
-  +String supportEmployeeId
   +Decimal refundAmount
   +String reason
   +String status
@@ -100,9 +123,11 @@ class Refund {
 
 class IdempotencyKey {
   +String keyId
+  +String accountId
   +String keyValue
   +String requestFingerprint
   +String paymentId
+  +String responseSnapshot
   +DateTime createdAt
   +validateRequest()
   +returnExistingPayment()
@@ -114,16 +139,31 @@ class Biller {
   +String serviceType
   +String protocol
   +String endpoint
-  +Boolean isActive
+  +boolean isActive
   +inquireBill()
   +processPayment()
   +receiveCallback()
 }
 
+class BillerService {
+  +String serviceId
+  +String name
+  +Decimal minAmount
+  +Decimal maxAmount
+  +boolean isActive
+}
+
+class ServiceField {
+  +String fieldName
+  +String label
+  +String type
+  +boolean isRequired
+}
+
 class FeeRule {
   +String feeRuleId
   +String billerId
-  +String feeType
+  +FeeType feeType
   +Decimal fixedAmount
   +Decimal percentage
   +Decimal minimumFee
@@ -132,15 +172,20 @@ class FeeRule {
   +calculateFee()
 }
 
+class FeeTier {
+  +String feeTierId
+  +Decimal fromAmount
+  +Decimal toAmount
+  +Decimal feeAmount
+}
+
 class Promotion {
   +String promotionId
   +String billerId
   +String name
-  +Decimal discountAmount
-  +Decimal discountPercentage
   +DateTime startDate
   +DateTime endDate
-  +Boolean isActive
+  +boolean isActive
   +validatePeriod()
   +applyPromotion()
 }
@@ -167,6 +212,14 @@ class SettlementFile {
   +validateFile()
 }
 
+class SettlementRecord {
+  +String recordId
+  +String settlementFileId
+  +String reference
+  +Decimal amount
+  +String status
+}
+
 class Notification {
   +String notificationId
   +String accountId
@@ -174,7 +227,7 @@ class Notification {
   +String channel
   +String message
   +String status
-  +Integer retryCount
+  +int retryCount
   +DateTime createdAt
   +DateTime sentAt
   +send()
@@ -182,8 +235,15 @@ class Notification {
   +markUndelivered()
 }
 
+class StaffUser {
+  +String staffId
+  +String name
+  +String role
+}
+
 class AuditRecord {
   +String auditRecordId
+  +ActorType actorType
   +String actorId
   +String action
   +String entityType
@@ -196,12 +256,22 @@ class AuditRecord {
 class FraudRule {
   +String fraudRuleId
   +String ruleName
-  +Integer maxAttempts
-  +Integer timeWindowSeconds
-  +Integer blockDurationMinutes
-  +Boolean isActive
+  +int maxAttempts
+  +int timeWindowSeconds
+  +int blockDurationMinutes
+  +boolean isActive
   +evaluate()
   +applyBlock()
+}
+
+class FraudEvaluation {
+  +String evaluationId
+  +String fraudRuleId
+  +String accountId
+  +String paymentId
+  +boolean triggered
+  +DateTime evaluatedAt
+  +DateTime blockUntil
 }
 
 class Reconciliation {
@@ -210,11 +280,39 @@ class Reconciliation {
   +DateTime startedAt
   +DateTime completedAt
   +String status
-  +Integer matchedCount
-  +Integer discrepancyCount
+  +int matchedCount
+  +int discrepancyCount
   +reconcilePayments()
   +identifyDiscrepancies()
   +generateReport()
+}
+
+class ReconciliationPayment {
+  +String reconciliationId
+  +String paymentId
+  +String settlementRecordId
+  +String resultStatus
+  +String discrepancyType
+  +boolean automaticActionTaken
+}
+
+class PaymentEvent {
+  +String eventId
+  +String paymentId
+  +String fromStatus
+  +String toStatus
+  +String reason
+  +DateTime createdAt
+}
+
+class BillerCallback {
+  +String callbackId
+  +String billerId
+  +String paymentId
+  +String externalReference
+  +String eventType
+  +DateTime receivedAt
+  +boolean isDuplicate
 }
 
 class PaymentStatus {
@@ -241,26 +339,57 @@ class AccountStatus {
   Blocked
 }
 
+class FeeType {
+  <<enumeration>>
+  FIXED
+  PERCENTAGE
+  TIERED
+}
+
+class ActorType {
+  <<enumeration>>
+  ACCOUNT
+  STAFF
+  SYSTEM
+}
+
 Account <|-- Customer
 Account <|-- Agent
+Account <|-- SystemAccount
 
 Account "1" *-- "1" Wallet : owns
+Wallet "0..*" --> "1" LimitConfig : uses
 Wallet "1" *-- "0..*" LedgerEntry : records
 Wallet "1" -- "0..*" Hold : reserves
 
 Customer "1" -- "0..*" Payment : initiates
-Agent "1" -- "0..*" Payment : assists with
-Wallet "1" -- "0..*" Payment : pays from
+Agent "0..1" -- "0..*" Payment : assists_with
+Wallet "1" -- "0..*" Payment : pays_from
 
 Payment "1" *-- "0..1" Hold : has
-Payment "1" *-- "0..1" Refund : may have manual refund
-Payment "1" -- "1" IdempotencyKey : identified by
-Payment "1" -- "0..*" LedgerEntry : produces entries
+Payment "1" *-- "0..1" RefundRequest : may_have
+Payment "0..1" -- "0..1" IdempotencyKey : identified_by
+Account "1" -- "0..*" IdempotencyKey : owns
+Payment "1" -- "0..*" LedgerEntry : produces
+Payment "1" *-- "0..*" PaymentEvent : records_history
 
 Biller "1" -- "0..*" Payment : processes
+Biller "1" *-- "0..*" BillerService : offers
+BillerService "1" *-- "0..*" ServiceField : defines_fields
+
 Biller "1" *-- "0..*" FeeRule : defines
+FeeRule "1" *-- "0..*" FeeTier : contains
 Biller "1" *-- "0..*" Promotion : offers
+
 Biller "1" -- "0..*" SettlementFile : provides
+SettlementFile "1" *-- "0..*" SettlementRecord : contains
+SettlementFile "1" -- "0..1" Reconciliation : reconciled_through
+Reconciliation "1" -- "0..*" ReconciliationPayment : contains
+Payment "1" -- "0..*" ReconciliationPayment : checked_in
+SettlementRecord "1" -- "0..*" ReconciliationPayment : compared_with
+
+Biller "1" -- "0..*" BillerCallback : receives
+Payment "0..1" -- "0..*" BillerCallback : related_callbacks
 
 Payment "1" -- "0..1" Commission : generates
 Agent "1" -- "0..*" Commission : earns
@@ -268,16 +397,18 @@ Agent "1" -- "0..*" Commission : earns
 Account "1" -- "0..*" Notification : receives
 Payment "0..1" -- "0..*" Notification : triggers
 
-Account "1" -- "0..*" AuditRecord : actions by
+StaffUser "1" -- "0..*" RefundRequest : reviews
+Account "0..1" -- "0..*" AuditRecord : may_perform
+StaffUser "0..1" -- "0..*" AuditRecord : may_perform
 Payment "0..1" -- "0..*" AuditRecord : audited
 LedgerEntry "0..1" -- "0..*" AuditRecord : audited
 
-FraudRule "0..*" -- "0..*" Account : evaluates
-FraudRule "0..*" -- "0..*" Payment : checks
-
-SettlementFile "1" -- "0..1" Reconciliation : reconciled through
-Reconciliation "0..*" -- "0..*" Payment : checks
+FraudRule "1" -- "0..*" FraudEvaluation : evaluates
+Account "1" -- "0..*" FraudEvaluation : evaluated_for
+Payment "0..1" -- "0..*" FraudEvaluation : checked_by
 
 Payment --> PaymentStatus
 Wallet --> WalletTier
 Account --> AccountStatus
+FeeRule --> FeeType
+AuditRecord --> ActorType
