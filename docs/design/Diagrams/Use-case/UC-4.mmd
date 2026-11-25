@@ -1,0 +1,37 @@
+
+flowchart LR
+    Support([Support Employee])
+    Customer([Customer])
+    Admin([System Admin])
+
+    subgraph SupportFraud["Support & Fraud"]
+        direction TB
+        UC1([Search Payment by Reference])
+        UC2([Review Payment History])
+        UC3([Request Refund for Completed Payment])
+        UC4([Review Refund Request])
+        UC5([Approve Refund])
+        UC6([Reject Refund])
+        UC7([Block Account])
+        UC8([Unblock Account])
+        UC9([Review Fraud Activity])
+        UC10([Review Reconciliation Discrepancy])
+    end
+
+    Customer --- UC3
+
+    Support --- UC1
+    Support --- UC2
+    Support --- UC4
+    Support --- UC5
+    Support --- UC6
+    Support --- UC10
+
+    Admin --- UC7
+    Admin --- UC8
+    Admin --- UC9
+
+    UC5 -.->|extends| UC4
+    UC6 -.->|extends| UC4
+
+    style SupportFraud fill:#FCE7F3,stroke:#DB2777,color:#1E293B

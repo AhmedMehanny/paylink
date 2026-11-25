@@ -1,0 +1,33 @@
+
+flowchart LR
+    Admin([System Admin])
+    Management([PayLink Management])
+
+    subgraph AdminReports["Administration & Reporting"]
+        direction TB
+        UC1([Manage Fee Rules])
+        UC2([Manage Wallet Limits])
+        UC3([Manage Promotions])
+        UC4([Manage User Accounts])
+        UC5([Manage Roles & Permissions])
+        UC6([View Daily Payment & Financial Totals])
+        UC7([View Failures per Biller])
+        UC8([Generate Reports])
+        UC9([View Dashboard])
+    end
+
+    Admin --- UC1
+    Admin --- UC2
+    Admin --- UC3
+    Admin --- UC4
+    Admin --- UC5
+
+    Management --- UC6
+    Management --- UC7
+    Management --- UC8
+    Management --- UC9
+
+    UC6 -.->|part of| UC8
+    UC7 -.->|part of| UC8
+
+    style AdminReports fill:#FEF3C7,stroke:#D97706,color:#1E293B

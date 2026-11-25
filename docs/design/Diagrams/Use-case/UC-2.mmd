@@ -1,0 +1,46 @@
+
+flowchart LR
+    Customer([Customer])
+    Agent([Agent])
+    Biller([External Biller])
+
+    subgraph Payments["Bill Payments"]
+        direction TB
+        UC1([Browse Billers & Services])
+        UC2([Inquire About Bill])
+        UC3([Pay Bill])
+        UC4([Pay on Behalf of Customer])
+        UC5([Validate Idempotency Key])
+        UC6([Check Limits & Fraud Rules])
+        UC7([Calculate Fee & Promotion])
+        UC8([Hold Payment Funds])
+        UC9([Process Payment with Biller])
+        UC10([Track Payment Status])
+        UC11([Complete Payment])
+        UC12([Release Held Funds])
+        UC13([Retry Unknown Payment])
+        UC14([Calculate Agent Commission])
+    end
+
+    Customer --- UC1
+    Customer --- UC2
+    Customer --- UC3
+    Customer --- UC10
+
+    Agent --- UC4
+    Agent --- UC10
+    Biller --- UC9
+
+    UC3 -.->|include| UC5
+    UC3 -.->|include| UC6
+    UC3 -.->|include| UC7
+    UC3 -.->|include| UC8
+    UC3 -.->|include| UC9
+
+    UC11 -.->|extends| UC9
+    UC12 -.->|extends| UC9
+    UC13 -.->|extends| UC9
+    UC14 -.->|extends| UC11
+    UC4 -.->|uses same flow| UC3
+
+    style Payments fill:#DCFCE7,stroke:#16A34A,color:#1E293B

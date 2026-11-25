@@ -1,0 +1,30 @@
+
+flowchart LR
+    Biller([External Biller])
+    Admin([System Admin])
+    Management([PayLink Management])
+
+    subgraph Integration["Biller Integration & Settlement"]
+        direction TB
+        UC1([Manage Billers & Services])
+        UC2([Configure Service Fields])
+        UC3([Receive Biller Callback])
+        UC4([Check Duplicate Callback])
+        UC5([Handle Biller Timeout])
+        UC6([Reconcile Settlement File])
+        UC7([Generate Reconciliation Report])
+        UC8([Review Reconciliation Discrepancy])
+    end
+
+    Admin --- UC1
+    Admin --- UC2
+    Biller --- UC3
+    Biller --- UC6
+    Management --- UC7
+
+    UC2 -.->|extends| UC1
+    UC3 -.->|includes| UC4
+    UC7 -.->|follows| UC6
+    UC8 -.->|follows| UC7
+
+    style Integration fill:#F3E8FF,stroke:#9333EA,color:#1E293B

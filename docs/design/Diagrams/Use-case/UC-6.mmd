@@ -1,0 +1,21 @@
+
+flowchart LR
+    Customer([Customer])
+    Provider([Notification Provider])
+
+    subgraph Notifications["Notifications"]
+        direction TB
+        UC1([Send SMS & Push Notifications])
+        UC2([Send Payment Receipt])
+        UC3([Send Payment Failure Notification])
+        UC4([Retry Failed Notifications])
+    end
+
+    Customer --- UC1
+    Provider --- UC1
+
+    UC2 -.->|notification type| UC1
+    UC3 -.->|notification type| UC1
+    UC4 -.->|retry| UC1
+
+    style Notifications fill:#FFE4E6,stroke:#E11D48,color:#1E293B

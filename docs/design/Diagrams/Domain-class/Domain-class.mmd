@@ -1,0 +1,471 @@
+classDiagram
+direction TB
+
+
+class Account {
+  +String accountId
+  +String name
+  +String phone
+  +String email
+  +AccountType accountType
+  +AccountStatus status
+  +DateTime createdAt
+  +DateTime blockedUntil
+  +String blockReason
+}
+
+class Customer {
+  +WalletTier walletTier
+  +KYCStatus kycStatus
+}
+
+class Agent {
+  +String agentCode
+}
+
+class SystemAccount {
+  +String systemAccountType
+}
+
+class Wallet {
+  +String walletId
+  +String currency
+  +int version
+  +getAvailableBalance() Decimal
+  +getHeldBalance() Decimal
+}
+
+class LimitConfig {
+  +WalletTier tier
+  +Decimal dailyLimit
+  +Decimal minPayment
+  +Decimal maxPayment
+}
+
+class LedgerEntry {
+  +String entryId
+  +EntryType entryType
+  +Direction direction
+  +BalanceBucket balanceBucket
+  +Decimal amount
+  +DateTime createdAt
+}
+
+%% ===================== Payments =====================
+class Payment {
+  +String paymentId
+  +String subscriberNumber
+  +Decimal billAmount
+  +Decimal feeAmount
+  +Decimal totalAmount
+  +PaymentStatus status
+  +String externalReference
+  +String failureReason
+  +String errorCode
+  +int retryCount
+  +DateTime nextRetryAt
+  +DateTime createdAt
+  +DateTime completedAt
+}
+
+class Hold {
+  +String holdId
+  +Decimal amount
+  +HoldStatus status
+  +DateTime createdAt
+  +DateTime releasedAt
+}
+
+class PaymentEvent {
+  +String eventId
+  +PaymentStatus fromStatus
+  +PaymentStatus toStatus
+  +String reason
+  +DateTime createdAt
+}
+
+class IdempotencyKey {
+  +String accountId
+  +String keyValue
+  +String requestFingerprint
+  +String responseSnapshot
+  +DateTime createdAt
+}
+
+class RefundRequest {
+  +String refundRequestId
+  +Decimal requestedAmount
+  +RefundRequestStatus status
+  +String reason
+  +DateTime createdAt
+  +DateTime reviewedAt
+}
+
+class Refund {
+  +String refundId
+  +Decimal amount
+  +RefundStatus status
+  +DateTime createdAt
+}
+
+%% ===================== Biller Catalog & Integration =====================
+class Biller {
+  +String billerId
+  +String name
+  +String integrationType
+  +Boolean isActive
+}
+
+class BillerService {
+  +String serviceId
+  +String name
+  +Decimal minAmount
+  +Decimal maxAmount
+  +Boolean isActive
+}
+
+class ServiceField {
+  +String serviceId
+  +String fieldName
+  +String label
+  +String type
+  +Boolean isRequired
+}
+
+class BillerCallback {
+  +String callbackId
+  +String externalReference
+  +String eventType
+  +DateTime receivedAt
+  +Boolean isDuplicate
+}
+
+%% ===================== Fees & Commissions =====================
+class FeeRule {
+  +String feeRuleId
+  +FeeType feeType
+  +Decimal feeValue
+  +Decimal minimumFee
+  +DateTime startDate
+  +DateTime endDate
+  +Boolean isActive
+}
+
+class FeeTier {
+  +String feeRuleId
+  +Decimal fromAmount
+  +Decimal toAmount
+  +Decimal feeAmount
+}
+
+class Promotion {
+  +String promotionId
+  +String name
+  +DateTime startDate
+  +DateTime endDate
+  +Boolean isActive
+}
+
+class Commission {
+  +String commissionId
+  +Decimal amount
+  +CommissionStatus status
+  +DateTime createdAt
+}
+
+%% ===================== Reconciliation =====================
+class SettlementFile {
+  +String settlementFileId
+  +String fileName
+  +Date settlementDate
+  +ReconciliationStatus status
+  +DateTime uploadedAt
+}
+
+class SettlementRecord {
+  +String settlementRecordId
+  +String externalReference
+  +Decimal amount
+  +DateTime transactionDate
+}
+
+class Reconciliation {
+  +String reconciliationId
+  +ReconciliationStatus status
+  +DateTime createdAt
+  +DateTime completedAt
+}
+
+class ReconciliationPayment {
+  +String reconciliationId
+  +String paymentId
+  +String settlementRecordId
+  +ReconciliationResult result
+  +String discrepancyReason
+}
+
+%% ===================== Notifications, Audit, Fraud, Staff =====================
+class Notification {
+  +String notificationId
+  +NotificationType type
+  +NotificationChannel channel
+  +NotificationStatus status
+  +String message
+  +int retryCount
+  +DateTime createdAt
+  +DateTime sentAt
+}
+
+class AuditRecord {
+  +String auditId
+  +ActorType actorType
+  +String actorId
+  +String action
+  +String details
+  +DateTime createdAt
+}
+
+class FraudRule {
+  +String fraudRuleId
+  +String name
+  +Boolean isActive
+  +String ruleConfiguration
+}
+
+class FraudEvaluation {
+  +String evaluationId
+  +String result
+  +String reason
+  +DateTime evaluatedAt
+}
+
+class StaffUser {
+  +String staffId
+  +String name
+  +StaffRole role
+  +Boolean isActive
+}
+
+%% ===================== Enumerations =====================
+class AccountStatus {
+  <<enumeration>>
+  ACTIVE
+  BLOCKED
+  CLOSED
+}
+
+class AccountType {
+  <<enumeration>>
+  CUSTOMER
+  AGENT
+  SYSTEM
+}
+
+class WalletTier {
+  <<enumeration>>
+  BASIC
+  VERIFIED
+}
+
+class KYCStatus {
+  <<enumeration>>
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+class EntryType {
+  <<enumeration>>
+  TOPUP
+  HOLD
+  RELEASE
+  CHARGE
+  FEE_INCOME
+  COMMISSION
+  REFUND
+}
+
+class BalanceBucket {
+  <<enumeration>>
+  AVAILABLE
+  HELD
+}
+
+class Direction {
+  <<enumeration>>
+  CREDIT
+  DEBIT
+}
+
+class PaymentStatus {
+  <<enumeration>>
+  INITIATED
+  FUNDS_HELD
+  REJECTED
+  SENT_TO_BILLER
+  COMPLETED
+  FAILED
+  UNKNOWN
+  REFUNDED
+}
+
+class HoldStatus {
+  <<enumeration>>
+  ACTIVE
+  RELEASED
+  FINALIZED
+}
+
+class RefundRequestStatus {
+  <<enumeration>>
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+}
+
+class RefundStatus {
+  <<enumeration>>
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+class FeeType {
+  <<enumeration>>
+  FIXED
+  PERCENTAGE
+  TIERED
+}
+
+class CommissionStatus {
+  <<enumeration>>
+  PENDING
+  EARNED
+}
+
+class ReconciliationStatus {
+  <<enumeration>>
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+class ReconciliationResult {
+  <<enumeration>>
+  MATCHED
+  MISSING
+  AMOUNT_MISMATCH
+  UNMATCHED
+}
+
+class NotificationType {
+  <<enumeration>>
+  PAYMENT
+  REFUND
+  SECURITY
+}
+
+class NotificationChannel {
+  <<enumeration>>
+  SMS
+  PUSH
+  EMAIL
+}
+
+class NotificationStatus {
+  <<enumeration>>
+  PENDING
+  SENT
+  FAILED
+  UNDELIVERED
+}
+
+class ActorType {
+  <<enumeration>>
+  ACCOUNT
+  STAFF
+  SYSTEM
+}
+
+class StaffRole {
+  <<enumeration>>
+  ADMIN
+  SUPPORT
+  FINANCE
+}
+
+%% ===================== Relationships =====================
+Account <|-- Customer
+Account <|-- Agent
+Account <|-- SystemAccount
+
+Account "1" -- "1" Wallet : owns
+LimitConfig "1" -- "0..*" Customer : applies to
+
+Customer "1" -- "0..*" Payment : makes
+Agent "0..1" -- "0..*" Payment : assists
+Wallet "1" -- "0..*" Payment : pays from
+
+Wallet "1" -- "0..*" LedgerEntry : contains
+Payment "0..1" -- "0..*" LedgerEntry : records
+Payment "1" -- "0..1" Hold : reserves
+Payment "1" -- "0..*" PaymentEvent : has
+Payment "1" -- "0..*" RefundRequest : receives
+RefundRequest "1" -- "0..1" Refund : produces
+Refund "0..1" -- "0..*" LedgerEntry : records
+Commission "0..1" -- "0..*" LedgerEntry : records
+
+Account "1" -- "0..*" IdempotencyKey : owns
+Payment "0..1" -- "0..1" IdempotencyKey : references
+
+Biller "1" -- "0..*" BillerService : offers
+BillerService "1" -- "0..*" ServiceField : defines
+BillerService "1" -- "0..*" Payment : used for
+Biller "1" -- "0..*" BillerCallback : sends
+Payment "0..1" -- "0..*" BillerCallback : related to
+
+Biller "1" -- "0..*" FeeRule : defines
+FeeRule "1" -- "0..*" FeeTier : contains
+Biller "1" -- "0..*" Promotion : offers
+FeeRule "0..1" -- "0..*" Payment : applied to
+Promotion "0..1" -- "0..*" Payment : applied to
+
+Payment "1" -- "0..1" Commission : generates
+Agent "1" -- "0..*" Commission : earns
+
+Biller "1" -- "0..*" SettlementFile : provides
+SettlementFile "1" -- "0..*" SettlementRecord : contains
+SettlementFile "1" -- "0..*" Reconciliation : processed in
+Reconciliation "1" -- "0..*" ReconciliationPayment : checks
+Payment "1" -- "0..*" ReconciliationPayment : compared with
+SettlementRecord "0..1" -- "0..*" ReconciliationPayment : matched to
+
+Account "1" -- "0..*" Notification : receives
+Payment "0..1" -- "0..*" Notification : triggers
+
+Account "0..1" -- "0..*" AuditRecord : affected account
+Payment "0..1" -- "0..*" AuditRecord : audited
+
+FraudRule "1" -- "0..*" FraudEvaluation : evaluated by
+Account "1" -- "0..*" FraudEvaluation : evaluated for
+Payment "0..1" -- "0..*" FraudEvaluation : checked in
+
+StaffUser "0..1" -- "0..*" RefundRequest : reviews
+Account "1" -- "0..*" RefundRequest : requests
+
+%% ===================== Notes =====================
+note for Wallet "Available and held balances are NOT stored. They are calculated from LedgerEntry (balanceBucket) and active Holds."
+note for Payment "totalAmount = billAmount + feeAmount. biller is reached through BillerService. The payer wallet is the customer wallet; who pays when an Agent assists is an open team decision."
+note for Hold "walletId is reached through Payment. UNIQUE(paymentId): one Hold per Payment."
+note for IdempotencyKey "PK(accountId, keyValue) = UNIQUE(accountId, keyValue). UNIQUE(paymentId) when it has a value. requestFingerprint detects same key with a different payload."
+note for BillerCallback "UNIQUE(billerId, externalReference, eventType) so a duplicate callback is detected and logged."
+note for AuditRecord "actorId refers to Account, StaffUser or System depending on actorType, so it is not a normal FK. accountId and paymentId are optional FKs."
+note for RefundRequest "Only for a COMPLETED payment, reviewed by Support. A failed payment releases the Hold in the Ledger and creates NO RefundRequest."
+note for Refund "UNIQUE(refundRequestId): one Refund per RefundRequest."
+note for Commission "UNIQUE(paymentId): at most one Commission per Payment."
+note for ServiceField "Composite PK (serviceId, fieldName)."
+note for FeeTier "Composite PK (feeRuleId, fromAmount)."
+note for ReconciliationPayment "Composite PK (reconciliationId, paymentId). settlementRecordId is nullable (payment missing from the file)."
+note for PaymentStatus "Stored as UPPER_SNAKE in the DB. Glossary names: FundsHeld, SentToBiller. Final states: COMPLETED, REJECTED, REFUNDED."
