@@ -31,7 +31,7 @@ SentToBiller --> Unknown : No response within 10 seconds\n[ Live biller timeout 
 
 Unknown --> Completed : Later confirmation\n[ Callback / Retry / Reconciliation ]
 
-Unknown --> Failed : Definitive failure\n[ Biller refusal / Confirmed non-receipt ]
+Unknown --> Failed : Biller confirms payment was NOT received
 
 Failed --> Refunded : Automatic release of held funds
 
@@ -59,6 +59,21 @@ note right of SentToBiller
 
   Supports synchronous responses
   and asynchronous callbacks.
+
+  For TopUpNet asynchronous payments:
+  - Payment remains SentToBiller
+    until the callback is received.
+  - Held funds remain reserved.
+  - A delayed callback does not
+    automatically change the state
+    to Unknown because no separate
+    callback timeout is specified.
+
+  Duplicate callbacks are ignored
+  and logged.
+
+  They must not modify payment
+  state or wallet balances.
 end note
 
 note right of Unknown
@@ -76,13 +91,21 @@ note right of Unknown
 
   Reconciliation can confirm
   success or confirmed non-receipt.
+
+  No refund is allowed based
+  on timeout or lack of response alone.
 end note
 
 note right of Failed
   Definitive payment failure.
 
-  Held funds are waiting
-  for automatic release.
+  Held funds are released and
+  the payment transitions to
+  Refunded within the same
+  atomic transaction.
+
+  This prevents inconsistent
+  payment and wallet states.
 end note
 
 note right of Refunded
@@ -110,14 +133,6 @@ end note
 note bottom of Refunded
   Terminal state.
   No further payment transitions.
-end note
-
-note as CallbackRule
-  Duplicate callbacks are ignored
-  and logged.
-
-  They must not modify payment
-  state or wallet balances.
 end note
 
 @enduml

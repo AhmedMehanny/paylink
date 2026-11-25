@@ -33,16 +33,30 @@ alt Explicit biller refusal
 
         Payment -> Wallet: Release held amount\n(Bill + Fee)
         Wallet -> Wallet: Verify release not already processed
-        Wallet -> Wallet: Decrease HeldBalance\nIncrease AvailableBalance
-        Wallet -> Wallet: Record Ledger release entry
-        Wallet --> Payment: Funds released successfully
 
-        Payment -> Payment: Mark payment Refunded
+        alt Release has not been processed
 
-        Payment -> Notification: Send refund notification
-        Notification --> Customer: Payment failed\nFunds returned to wallet
+            Wallet -> Wallet: Decrease HeldBalance\nIncrease AvailableBalance
+            Wallet -> Wallet: Record Ledger release entry
+            Wallet --> Payment: Funds released successfully
 
-    else Payment is already in a terminal state
+            Payment -> Payment: Mark payment Refunded
+
+            Payment -> Notification: Send refund notification
+            Notification --> Customer: Payment failed\nFunds returned to wallet
+
+        else Release already processed
+
+            Wallet --> Payment: Return existing release result
+            Payment -> Payment: Ensure payment is Refunded
+            note right of Payment
+              Do not release funds again
+              or create another Ledger entry.
+            end note
+
+        end
+
+    else Payment state does not allow transition to Failed
 
         Payment -> Payment: Reject invalid state transition
         Payment -> Payment: Log ignored failure event
@@ -67,16 +81,30 @@ else Reconciliation confirms non-receipt
 
         Payment -> Wallet: Release held amount\n(Bill + Fee)
         Wallet -> Wallet: Verify release not already processed
-        Wallet -> Wallet: Decrease HeldBalance\nIncrease AvailableBalance
-        Wallet -> Wallet: Record Ledger release entry
-        Wallet --> Payment: Funds released successfully
 
-        Payment -> Payment: Mark payment Refunded
+        alt Release has not been processed
 
-        Payment -> Notification: Send refund notification
-        Notification --> Customer: Payment failed\nFunds returned to wallet
+            Wallet -> Wallet: Decrease HeldBalance\nIncrease AvailableBalance
+            Wallet -> Wallet: Record Ledger release entry
+            Wallet --> Payment: Funds released successfully
 
-    else Payment is already in a terminal state
+            Payment -> Payment: Mark payment Refunded
+
+            Payment -> Notification: Send refund notification
+            Notification --> Customer: Payment failed\nFunds returned to wallet
+
+        else Release already processed
+
+            Wallet --> Payment: Return existing release result
+            Payment -> Payment: Ensure payment is Refunded
+            note right of Payment
+              Do not release funds again
+              or create another Ledger entry.
+            end note
+
+        end
+
+    else Payment state does not allow transition to Failed
 
         Payment -> Payment: Reject invalid state transition
         Payment -> Payment: Log ignored reconciliation result
