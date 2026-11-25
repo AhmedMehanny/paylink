@@ -1,0 +1,456 @@
+@startuml
+
+title PayLink - Pay Bill Sequence Diagram
+
+autonumber
+
+actor Customer
+actor Agent
+
+participant "PayLink API" as API
+participant "Payment Service" as Payment
+participant "Fee Service" as Fee
+participant "Fraud Checks" as Fraud
+participant "Wallet / Ledger" as Wallet
+participant "Biller Adapter" as Adapter
+participant "Biller" as Biller
+participant "Notification Service" as Notification
+
+== Payment Initiation ==
+
+alt Customer-initiated payment
+
+    Customer -> API: Submit bill payment request\n(bill details, IdempotencyKey)
+    API -> Payment: Process payment request
+
+else Agent-initiated payment
+
+    Agent -> API: Submit payment on behalf of Customer\n(customer details, bill details, IdempotencyKey)
+    API -> Payment: Process payment request
+
+end
+
+== Payment Validation ==
+
+Payment -> Payment: Check IdempotencyKey
+
+alt Duplicate request with same payload
+
+    Payment --> API: Return existing payment and current status
+
+    alt Customer-initiated
+        API --> Customer: Return existing payment result
+    else Agent-initiated
+        API --> Agent: Return existing payment result
+    end
+
+else IdempotencyKey payload mismatch
+
+    Payment --> API: Reject mismatched request
+
+    alt Customer-initiated
+        API --> Customer: Return idempotency error
+    else Agent-initiated
+        API --> Agent: Return idempotency error
+    end
+
+else New payment request
+
+    note right of Payment
+      IdempotencyKey and payload hash
+      must be stored atomically.
+      Enforce uniqueness to prevent
+      concurrent duplicate requests.
+    end note
+
+    Payment -> Payment: Create payment (Initiated)
+
+    Payment -> Fee: Calculate service fee
+    Fee --> Payment: Return fee and total amount
+
+    Payment -> Fraud: Validate fraud and payment limits
+    Fraud --> Payment: Validation result
+
+    alt Fraud or limit check fails
+
+        Payment -> Payment: Mark payment Rejected
+
+        Payment --> API: Payment rejected
+
+        alt Customer-initiated
+            API --> Customer: Payment rejected
+        else Agent-initiated
+            API --> Agent: Payment rejected
+        end
+
+    else Checks pass
+
+        Payment -> Wallet: Reserve total amount\n(Bill + Fee)
+
+        note right of Wallet
+          Reservation must be atomic
+          and concurrency-safe.
+
+          Record the Hold in the
+          append-only Ledger.
+
+          Available and Held balances
+          must remain consistent.
+        end note
+
+        alt Insufficient available balance
+
+            Wallet --> Payment: Reservation failed
+            Payment -> Payment: Mark payment Rejected
+
+            Payment --> API: Insufficient balance
+
+            alt Customer-initiated
+                API --> Customer: Insufficient balance
+            else Agent-initiated
+                API --> Agent: Insufficient balance
+            end
+
+        else Sufficient available balance
+
+            Wallet --> Payment: Funds held successfully
+            Payment -> Payment: Mark payment FundsHeld
+
+            note right of Payment
+              Agent-initiated funding wallet
+              is not explicitly specified
+              in the current requirements.
+
+              This remains an open
+              decision for the team.
+            end note
+
+            == Biller Dispatch ==
+
+            Payment -> Adapter: Dispatch payment request\n(external reference ID)
+            Adapter -> Biller: Submit payment request
+            Adapter --> Payment: Request dispatched
+
+            Payment -> Payment: Mark payment SentToBiller
+
+            alt Synchronous biller response
+
+                alt Payment confirmed within 10 seconds
+
+                    Biller --> Adapter: Success confirmation
+                    Adapter --> Payment: Success response
+
+                    opt Agent-initiated payment
+
+                        Payment -> Fee: Calculate Agent commission\n(40% of service fee)
+                        Fee --> Payment: Commission amount
+
+                    end
+
+                    Payment -> Wallet: Finalize held funds,\nrecord Ledger entries and Agent commission\nin one atomic transaction
+                    Wallet --> Payment: Funds finalized
+
+                    Payment -> Payment: Mark payment Completed
+
+                    Payment -> Notification: Send success notification
+                    Notification --> Customer: Payment successful
+
+                    alt Customer-initiated
+                        Payment --> API: Completed
+                        API --> Customer: Return Completed status
+                    else Agent-initiated
+                        Payment --> API: Completed
+                        API --> Agent: Return Completed status
+                    end
+
+                else Biller explicitly refuses
+
+                    Biller --> Adapter: Failure response
+                    Adapter --> Payment: Failure response
+
+                    Payment -> Payment: Mark payment Failed
+
+                    Payment -> Wallet: Release held funds\nand record Ledger release entry
+                    Wallet --> Payment: Funds returned to available balance
+
+                    Payment -> Payment: Mark payment Refunded
+
+                    Payment -> Notification: Send failure notification
+                    Notification --> Customer: Payment failed
+
+                    note over Payment,Wallet
+                      Failed -> Refunded is handled
+                      as one atomic failure-handling operation.
+
+                      The API returns Refunded only
+                      after the held funds are released.
+                    end note
+
+                    alt Customer-initiated
+                        Payment --> API: Refunded
+                        API --> Customer: Return Refunded status
+                    else Agent-initiated
+                        Payment --> API: Refunded
+                        API --> Agent: Return Refunded status
+                    end
+
+                else No response within 10 seconds
+
+                    Adapter --> Payment: Timeout
+
+                    Payment -> Payment: Mark payment Unknown
+
+                    Payment -> Notification: Send processing notification
+                    Notification --> Customer: Payment is still processing
+
+                    Payment -> Payment: Schedule retries\n(1, 5, 15 minutes)
+
+                    note over Payment,Wallet
+                      Funds remain held.
+
+                      No automatic refund while Unknown.
+
+                      If all retries are inconclusive,
+                      payment remains Unknown until
+                      daily Reconciliation.
+                    end note
+
+                    Payment --> API: Unknown
+
+                    alt Customer-initiated
+                        API --> Customer: Return Unknown status
+                    else Agent-initiated
+                        API --> Agent: Return Unknown status
+                    end
+
+                    == Unknown Payment Resolution ==
+
+                    loop Scheduled status/retry checks\n(1, 5, 15 minutes)
+
+                        Payment -> Adapter: Check payment status\n(original external reference ID)
+                        Adapter -> Biller: Query payment status
+                        Biller --> Adapter: Return payment status
+                        Adapter --> Payment: Normalized status
+
+                    end
+
+                    alt Biller confirms payment success
+
+                        opt Agent-initiated payment
+
+                            Payment -> Fee: Calculate Agent commission\n(40% of service fee)
+                            Fee --> Payment: Commission amount
+
+                        end
+
+                        Payment -> Wallet: Finalize held funds,\nrecord Ledger entries and Agent commission\nin one atomic transaction
+                        Wallet --> Payment: Funds finalized
+
+                        Payment -> Payment: Mark payment Completed
+
+                        Payment -> Notification: Send success notification
+                        Notification --> Customer: Payment successful
+
+                    else Biller confirms it did NOT receive the payment
+
+                        Payment -> Payment: Mark payment Failed
+
+                        Payment -> Wallet: Release held funds\nand record Ledger release entry
+                        Wallet --> Payment: Funds returned
+
+                        Payment -> Payment: Mark payment Refunded
+
+                        Payment -> Notification: Send failure notification
+                        Notification --> Customer: Payment failed
+
+                        note over Payment,API
+                          The original API response may have been Unknown.
+
+                          A subsequent payment-status API query
+                          returns Refunded after the funds
+                          have been released.
+                        end note
+
+                    else All retries inconclusive
+
+                        Payment -> Payment: Keep payment Unknown
+
+                        note over Payment,Wallet
+                          Funds remain held.
+                          Await daily Reconciliation.
+                          Do not refund automatically.
+                        end note
+
+                    end
+
+                end
+
+            else Asynchronous biller response
+
+                Biller --> Adapter: Request accepted
+                Adapter --> Payment: Accepted
+
+                Payment --> API: Pending confirmation
+
+                alt Customer-initiated
+                    API --> Customer: Payment is being processed
+                else Agent-initiated
+                    API --> Agent: Payment is being processed
+                end
+
+                note over Payment,Wallet
+                  For TopUpNet asynchronous payments,
+                  the payment remains SentToBiller
+                  while waiting for the callback.
+
+                  Held funds remain reserved.
+
+                  A delayed callback does not
+                  automatically change the payment
+                  state to Unknown because no separate
+                  callback timeout is specified.
+                end note
+
+                ... Later ...
+
+                Biller -> API: Send payment callback
+                API -> Adapter: Forward callback
+
+                Adapter -> Adapter: Validate and normalize callback
+                Adapter -> Payment: Process normalized callback
+
+                Payment -> Payment: Check current payment state\nand callback result
+
+                alt Duplicate success callback after Completed
+
+                    Payment -> Payment: Log and ignore duplicate callback
+                    Payment --> Adapter: Acknowledge callback
+                    Adapter --> API: HTTP 200 OK
+                    API --> Biller: HTTP 200 OK
+
+                else Duplicate failure callback after Refunded
+
+                    Payment -> Payment: Log and ignore duplicate callback
+                    Payment --> Adapter: Acknowledge callback
+                    Adapter --> API: HTTP 200 OK
+                    API --> Biller: HTTP 200 OK
+
+                else New valid callback
+
+                    alt Payment is SentToBiller or Unknown
+
+                        alt Valid success callback
+
+                            opt Agent-initiated payment
+
+                                Payment -> Fee: Calculate Agent commission\n(40% of service fee)
+                                Fee --> Payment: Commission amount
+
+                            end
+
+                            Payment -> Wallet: Finalize held funds,\nrecord Ledger entries and Agent commission\nin one atomic transaction
+                            Wallet --> Payment: Funds finalized
+
+                            Payment -> Payment: Mark payment Completed
+
+                            Payment -> Notification: Send success notification
+                            Notification --> Customer: Payment successful
+
+                        else Valid failure callback
+
+                            Payment -> Payment: Mark payment Failed
+
+                            Payment -> Wallet: Release held funds\nand record Ledger release entry
+                            Wallet --> Payment: Funds returned
+
+                            Payment -> Payment: Mark payment Refunded
+
+                            Payment -> Notification: Send failure notification
+                            Notification --> Customer: Payment failed
+
+                            note over Payment,API
+                              The subsequent payment-status
+                              API query returns Refunded
+                              after the funds are released.
+                            end note
+
+                        end
+
+                    else Conflicting callback for terminal payment
+
+                        Payment -> Payment: Log invalid state transition
+                        Payment -> Payment: Ignore conflicting callback
+
+                        note right of Payment
+                          Terminal states must not
+                          be overwritten.
+
+                          No duplicate wallet or
+                          Ledger operations.
+                        end note
+
+                        Payment --> Adapter: Acknowledge callback
+                        Adapter --> API: HTTP 200 OK
+                        API --> Biller: HTTP 200 OK
+
+                    end
+
+                end
+
+            end
+
+        end
+
+    end
+
+end
+
+== Integration Notes ==
+
+note over Adapter,Biller
+  The Biller Adapter hides biller-specific protocols:
+
+  - ElectroCo: REST/JSON (synchronous)
+  - AquaCo: SOAP/XML (synchronous)
+  - TopUpNet: Asynchronous REST + callback
+
+  Callback validation and normalization
+  are handled through the adapter.
+end note
+
+note over Fee,Payment
+  Fee Service is responsible for calculating:
+
+  - Service Fee
+  - Agent Commission (40% of service fee)
+
+  Commission calculation must not be
+  duplicated across payment flows.
+end note
+
+note over Payment,Wallet
+  Important financial consistency rules:
+
+  - Holds and releases are idempotent per Payment ID.
+  - Ledger entries are append-only.
+  - Wallet reservation is concurrency-safe.
+  - Finalization and Agent commission recording
+    must happen in the same atomic transaction.
+  - Failed payment release and Refunded transition
+    must be handled atomically.
+  - Duplicate callbacks must not trigger
+    commission calculation or financial operations again.
+  - Completed, Rejected, and Refunded
+    are terminal payment states.
+  - Unknown must not trigger automatic refund.
+end note
+
+note over API,Customer
+  After a confirmed failure and successful fund release,
+  the payment-status API returns Refunded.
+
+  The same status applies to customer-initiated
+  and agent-initiated payment requests.
+end note
+
+@enduml
