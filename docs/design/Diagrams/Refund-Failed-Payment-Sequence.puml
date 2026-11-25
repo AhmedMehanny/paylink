@@ -1,0 +1,140 @@
+@startuml
+
+title PayLink - Refund Failed Payment Sequence Diagram
+
+autonumber
+
+actor Customer
+participant "Biller" as Biller
+participant "Biller Adapter" as Adapter
+participant "Reconciliation Service" as Reconciliation
+participant "Payment Service" as Payment
+participant "Wallet / Ledger" as Wallet
+participant "Notification Service" as Notification
+
+note over Payment,Wallet
+  This workflow automatically releases
+  held funds after a confirmed payment failure.
+
+  The release operation must be idempotent
+  to prevent duplicate refunds.
+end note
+
+alt Explicit biller refusal
+
+    Biller -> Adapter: Return explicit payment failure
+    Adapter -> Payment: Report confirmed failure
+
+    Payment -> Payment: Validate current payment state
+
+    alt Payment is in SentToBiller or Unknown
+
+        Payment -> Payment: Mark payment Failed
+
+        Payment -> Wallet: Release held amount\n(Bill + Fee)
+        Wallet -> Wallet: Verify release not already processed
+
+        alt Release has not been processed
+
+            Wallet -> Wallet: Decrease HeldBalance\nIncrease AvailableBalance
+            Wallet -> Wallet: Record Ledger release entry
+            Wallet --> Payment: Funds released successfully
+
+            Payment -> Payment: Mark payment Refunded
+
+            Payment -> Notification: Send refund notification
+            Notification --> Customer: Payment failed\nFunds returned to wallet
+
+        else Release already processed
+
+            Wallet --> Payment: Return existing release result
+            Payment -> Payment: Ensure payment is Refunded
+            note right of Payment
+              Do not release funds again
+              or create another Ledger entry.
+            end note
+
+        end
+
+    else Payment state does not allow transition to Failed
+
+        Payment -> Payment: Reject invalid state transition
+        Payment -> Payment: Log ignored failure event
+
+    end
+
+else Reconciliation confirms non-receipt
+
+    Reconciliation -> Payment: Report confirmed non-receipt
+
+    note right of Reconciliation
+      Reconciliation must provide
+      sufficient evidence that the
+      biller did not receive the payment.
+    end note
+
+    Payment -> Payment: Validate current payment state
+
+    alt Payment is in Unknown
+
+        Payment -> Payment: Mark payment Failed
+
+        Payment -> Wallet: Release held amount\n(Bill + Fee)
+        Wallet -> Wallet: Verify release not already processed
+
+        alt Release has not been processed
+
+            Wallet -> Wallet: Decrease HeldBalance\nIncrease AvailableBalance
+            Wallet -> Wallet: Record Ledger release entry
+            Wallet --> Payment: Funds released successfully
+
+            Payment -> Payment: Mark payment Refunded
+
+            Payment -> Notification: Send refund notification
+            Notification --> Customer: Payment failed\nFunds returned to wallet
+
+        else Release already processed
+
+            Wallet --> Payment: Return existing release result
+            Payment -> Payment: Ensure payment is Refunded
+            note right of Payment
+              Do not release funds again
+              or create another Ledger entry.
+            end note
+
+        end
+
+    else Payment state does not allow transition to Failed
+
+        Payment -> Payment: Reject invalid state transition
+        Payment -> Payment: Log ignored reconciliation result
+
+    end
+
+else Reconciliation is inconclusive
+
+    Reconciliation -> Payment: Report inconclusive result
+    Payment -> Payment: Keep payment Unknown
+
+    note over Payment,Wallet
+      Funds remain held.
+
+      No automatic refund is allowed.
+      No Ledger release entry is created.
+
+      Payment awaits further reconciliation
+      or confirmed biller status.
+    end note
+
+end
+
+note over Payment,Wallet
+  Refunded is a terminal state.
+
+  Duplicate refund attempts must not:
+  - Release funds again.
+  - Increase AvailableBalance again.
+  - Create duplicate Ledger entries.
+end note
+
+@enduml
