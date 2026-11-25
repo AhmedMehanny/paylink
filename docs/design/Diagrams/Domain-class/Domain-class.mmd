@@ -1,14 +1,14 @@
-
 classDiagram
 direction TB
+
 
 class Account {
   +String accountId
   +String name
   +String phone
   +String email
-  +AccountStatus status
   +AccountType accountType
+  +AccountStatus status
   +DateTime createdAt
   +DateTime blockedUntil
   +String blockReason
@@ -29,9 +29,10 @@ class SystemAccount {
 
 class Wallet {
   +String walletId
+  +String currency
   +int version
-  +getAvailableBalance()
-  +getHeldBalance()
+  +getAvailableBalance() Decimal
+  +getHeldBalance() Decimal
 }
 
 class LimitConfig {
@@ -50,10 +51,13 @@ class LedgerEntry {
   +DateTime createdAt
 }
 
+%% ===================== Payments =====================
 class Payment {
   +String paymentId
+  +String subscriberNumber
   +Decimal billAmount
   +Decimal feeAmount
+  +Decimal totalAmount
   +PaymentStatus status
   +String externalReference
   +String failureReason
@@ -80,6 +84,14 @@ class PaymentEvent {
   +DateTime createdAt
 }
 
+class IdempotencyKey {
+  +String accountId
+  +String keyValue
+  +String requestFingerprint
+  +String responseSnapshot
+  +DateTime createdAt
+}
+
 class RefundRequest {
   +String refundRequestId
   +Decimal requestedAmount
@@ -96,13 +108,7 @@ class Refund {
   +DateTime createdAt
 }
 
-class IdempotencyKey {
-  +String accountId
-  +String keyValue
-  +String responseSnapshot
-  +DateTime createdAt
-}
-
+%% ===================== Biller Catalog & Integration =====================
 class Biller {
   +String billerId
   +String name
@@ -126,16 +132,27 @@ class ServiceField {
   +Boolean isRequired
 }
 
+class BillerCallback {
+  +String callbackId
+  +String externalReference
+  +String eventType
+  +DateTime receivedAt
+  +Boolean isDuplicate
+}
+
+%% ===================== Fees & Commissions =====================
 class FeeRule {
   +String feeRuleId
   +FeeType feeType
   +Decimal feeValue
+  +Decimal minimumFee
   +DateTime startDate
   +DateTime endDate
   +Boolean isActive
 }
 
 class FeeTier {
+  +String feeRuleId
   +Decimal fromAmount
   +Decimal toAmount
   +Decimal feeAmount
@@ -156,6 +173,7 @@ class Commission {
   +DateTime createdAt
 }
 
+%% ===================== Reconciliation =====================
 class SettlementFile {
   +String settlementFileId
   +String fileName
@@ -186,11 +204,14 @@ class ReconciliationPayment {
   +String discrepancyReason
 }
 
+%% ===================== Notifications, Audit, Fraud, Staff =====================
 class Notification {
   +String notificationId
   +NotificationType type
+  +NotificationChannel channel
   +NotificationStatus status
   +String message
+  +int retryCount
   +DateTime createdAt
   +DateTime sentAt
 }
@@ -218,14 +239,6 @@ class FraudEvaluation {
   +DateTime evaluatedAt
 }
 
-class BillerCallback {
-  +String callbackId
-  +String externalReference
-  +String eventType
-  +DateTime receivedAt
-  +Boolean isDuplicate
-}
-
 class StaffUser {
   +String staffId
   +String name
@@ -233,6 +246,7 @@ class StaffUser {
   +Boolean isActive
 }
 
+%% ===================== Enumerations =====================
 class AccountStatus {
   <<enumeration>>
   ACTIVE
@@ -328,8 +342,6 @@ class CommissionStatus {
   <<enumeration>>
   PENDING
   EARNED
-  PAID
-  CANCELLED
 }
 
 class ReconciliationStatus {
@@ -355,6 +367,13 @@ class NotificationType {
   SECURITY
 }
 
+class NotificationChannel {
+  <<enumeration>>
+  SMS
+  PUSH
+  EMAIL
+}
+
 class NotificationStatus {
   <<enumeration>>
   PENDING
@@ -377,49 +396,76 @@ class StaffRole {
   FINANCE
 }
 
+%% ===================== Relationships =====================
 Account <|-- Customer
 Account <|-- Agent
 Account <|-- SystemAccount
 
-Account "1" -- "1" Wallet
+Account "1" -- "1" Wallet : owns
 LimitConfig "1" -- "0..*" Customer : applies to
 
 Customer "1" -- "0..*" Payment : makes
 Agent "0..1" -- "0..*" Payment : assists
+Wallet "1" -- "0..*" Payment : pays from
 
-Wallet "1" -- "0..*" LedgerEntry
-Payment "1" -- "0..*" LedgerEntry
-Payment "1" -- "0..1" Hold
-Payment "1" -- "0..*" PaymentEvent
-Payment "1" -- "0..*" RefundRequest
-RefundRequest "1" -- "0..1" Refund
+Wallet "1" -- "0..*" LedgerEntry : contains
+Payment "0..1" -- "0..*" LedgerEntry : records
+Payment "1" -- "0..1" Hold : reserves
+Payment "1" -- "0..*" PaymentEvent : has
+Payment "1" -- "0..*" RefundRequest : receives
+RefundRequest "1" -- "0..1" Refund : produces
+Refund "0..1" -- "0..*" LedgerEntry : records
+Commission "0..1" -- "0..*" LedgerEntry : records
 
-Account "1" -- "0..*" IdempotencyKey
-Payment "0..1" -- "0..1" IdempotencyKey
+Account "1" -- "0..*" IdempotencyKey : owns
+Payment "0..1" -- "0..1" IdempotencyKey : references
 
-Biller "1" -- "0..*" BillerService
-BillerService "1" -- "0..*" ServiceField
-BillerService "1" -- "0..*" Payment
+Biller "1" -- "0..*" BillerService : offers
+BillerService "1" -- "0..*" ServiceField : defines
+BillerService "1" -- "0..*" Payment : used for
+Biller "1" -- "0..*" BillerCallback : sends
+Payment "0..1" -- "0..*" BillerCallback : related to
 
-Biller "1" -- "0..*" FeeRule
-FeeRule "1" -- "0..*" FeeTier
-Biller "1" -- "0..*" Promotion
+Biller "1" -- "0..*" FeeRule : defines
+FeeRule "1" -- "0..*" FeeTier : contains
+Biller "1" -- "0..*" Promotion : offers
+FeeRule "0..1" -- "0..*" Payment : applied to
+Promotion "0..1" -- "0..*" Payment : applied to
 
-Payment "1" -- "0..1" Commission
-Agent "1" -- "0..*" Commission
+Payment "1" -- "0..1" Commission : generates
+Agent "1" -- "0..*" Commission : earns
 
-Biller "1" -- "0..*" SettlementFile
-SettlementFile "1" -- "0..*" SettlementRecord
-SettlementFile "1" -- "0..*" Reconciliation
-Reconciliation "1" -- "0..*" ReconciliationPayment
-Payment "1" -- "0..*" ReconciliationPayment
-SettlementRecord "0..1" -- "0..*" ReconciliationPayment
+Biller "1" -- "0..*" SettlementFile : provides
+SettlementFile "1" -- "0..*" SettlementRecord : contains
+SettlementFile "1" -- "0..*" Reconciliation : processed in
+Reconciliation "1" -- "0..*" ReconciliationPayment : checks
+Payment "1" -- "0..*" ReconciliationPayment : compared with
+SettlementRecord "0..1" -- "0..*" ReconciliationPayment : matched to
 
-Account "1" -- "0..*" Notification
-Payment "0..1" -- "0..*" Notification
+Account "1" -- "0..*" Notification : receives
+Payment "0..1" -- "0..*" Notification : triggers
 
-FraudRule "1" -- "0..*" FraudEvaluation
-Payment "0..1" -- "0..*" FraudEvaluation
+Account "0..1" -- "0..*" AuditRecord : affected account
+Payment "0..1" -- "0..*" AuditRecord : audited
 
-Biller "1" -- "0..*" BillerCallback
-StaffUser "1" -- "0..*" RefundRequest : reviews
+FraudRule "1" -- "0..*" FraudEvaluation : evaluated by
+Account "1" -- "0..*" FraudEvaluation : evaluated for
+Payment "0..1" -- "0..*" FraudEvaluation : checked in
+
+StaffUser "0..1" -- "0..*" RefundRequest : reviews
+Account "1" -- "0..*" RefundRequest : requests
+
+%% ===================== Notes =====================
+note for Wallet "Available and held balances are NOT stored. They are calculated from LedgerEntry (balanceBucket) and active Holds."
+note for Payment "totalAmount = billAmount + feeAmount. biller is reached through BillerService. The payer wallet is the customer wallet; who pays when an Agent assists is an open team decision."
+note for Hold "walletId is reached through Payment. UNIQUE(paymentId): one Hold per Payment."
+note for IdempotencyKey "PK(accountId, keyValue) = UNIQUE(accountId, keyValue). UNIQUE(paymentId) when it has a value. requestFingerprint detects same key with a different payload."
+note for BillerCallback "UNIQUE(billerId, externalReference, eventType) so a duplicate callback is detected and logged."
+note for AuditRecord "actorId refers to Account, StaffUser or System depending on actorType, so it is not a normal FK. accountId and paymentId are optional FKs."
+note for RefundRequest "Only for a COMPLETED payment, reviewed by Support. A failed payment releases the Hold in the Ledger and creates NO RefundRequest."
+note for Refund "UNIQUE(refundRequestId): one Refund per RefundRequest."
+note for Commission "UNIQUE(paymentId): at most one Commission per Payment."
+note for ServiceField "Composite PK (serviceId, fieldName)."
+note for FeeTier "Composite PK (feeRuleId, fromAmount)."
+note for ReconciliationPayment "Composite PK (reconciliationId, paymentId). settlementRecordId is nullable (payment missing from the file)."
+note for PaymentStatus "Stored as UPPER_SNAKE in the DB. Glossary names: FundsHeld, SentToBiller. Final states: COMPLETED, REJECTED, REFUNDED."

@@ -1,4 +1,3 @@
-
 erDiagram
 
     ACCOUNT {
@@ -6,8 +5,8 @@ erDiagram
         string name
         string phone
         string email
-        string status
-        string account_type
+        string account_type "CUSTOMER, AGENT, SYSTEM"
+        string status "ACTIVE, BLOCKED, CLOSED"
         datetime created_at
         datetime blocked_until "NULLABLE"
         string block_reason "NULLABLE"
@@ -16,7 +15,7 @@ erDiagram
     CUSTOMER {
         string account_id PK, FK
         string wallet_tier FK
-        string kyc_status
+        string kyc_status "PENDING, VERIFIED, REJECTED"
     }
 
     AGENT {
@@ -32,11 +31,12 @@ erDiagram
     WALLET {
         string wallet_id PK
         string account_id FK, UK
-        int version
+        string currency
+        int version "optimistic locking"
     }
 
     LIMIT_CONFIG {
-        string tier PK
+        string tier PK "BASIC, VERIFIED"
         decimal daily_limit
         decimal min_payment
         decimal max_payment
@@ -46,25 +46,28 @@ erDiagram
         string entry_id PK
         string wallet_id FK
         string payment_id FK "NULLABLE"
-        string refund_request_id FK "NULLABLE"
+        string refund_id FK "NULLABLE"
         string commission_id FK "NULLABLE"
-        string entry_type
-        string direction
-        string balance_bucket
+        string entry_type "TOPUP, HOLD, RELEASE, CHARGE, FEE_INCOME, COMMISSION, REFUND"
+        string direction "CREDIT, DEBIT"
+        string balance_bucket "AVAILABLE, HELD"
         decimal amount
         datetime created_at
     }
 
     PAYMENT {
         string payment_id PK
+        string wallet_id FK
         string customer_account_id FK
         string agent_account_id FK "NULLABLE"
         string service_id FK
         string fee_rule_id FK "NULLABLE"
         string promotion_id FK "NULLABLE"
+        string subscriber_number
         decimal bill_amount
         decimal fee_amount
-        string status
+        decimal total_amount "bill_amount + fee_amount"
+        string status "INITIATED, FUNDS_HELD, REJECTED, SENT_TO_BILLER, COMPLETED, FAILED, UNKNOWN, REFUNDED"
         string external_reference
         string failure_reason "NULLABLE"
         string error_code "NULLABLE"
@@ -78,7 +81,7 @@ erDiagram
         string hold_id PK
         string payment_id FK, UK
         decimal amount
-        string status
+        string status "ACTIVE, RELEASED, FINALIZED"
         datetime created_at
         datetime released_at "NULLABLE"
     }
@@ -92,13 +95,22 @@ erDiagram
         datetime created_at
     }
 
+    IDEMPOTENCY_KEY {
+        string account_id PK, FK
+        string key_value PK
+        string payment_id FK, UK "NULLABLE"
+        string request_fingerprint
+        string response_snapshot
+        datetime created_at
+    }
+
     REFUND_REQUEST {
         string refund_request_id PK
         string payment_id FK
         string requested_by_account_id FK
         string reviewed_by_staff_id FK "NULLABLE"
         decimal requested_amount
-        string status
+        string status "PENDING, APPROVED, REJECTED, COMPLETED"
         string reason
         datetime created_at
         datetime reviewed_at "NULLABLE"
@@ -108,15 +120,7 @@ erDiagram
         string refund_id PK
         string refund_request_id FK, UK
         decimal amount
-        string status
-        datetime created_at
-    }
-
-    IDEMPOTENCY_KEY {
-        string account_id PK, FK
-        string key_value PK
-        string payment_id FK, UK "NULLABLE"
-        string response_snapshot
+        string status "PENDING, COMPLETED, FAILED"
         datetime created_at
     }
 
@@ -144,20 +148,31 @@ erDiagram
         boolean is_required
     }
 
+    BILLER_CALLBACK {
+        string callback_id PK
+        string biller_id FK
+        string payment_id FK "NULLABLE"
+        string external_reference
+        string event_type
+        datetime received_at
+        boolean is_duplicate
+    }
+
     FEE_RULE {
         string fee_rule_id PK
         string biller_id FK
-        string fee_type
+        string fee_type "FIXED, PERCENTAGE, TIERED"
         decimal fee_value
+        decimal minimum_fee "NULLABLE"
         datetime start_date
-        datetime end_date
+        datetime end_date "NULLABLE"
         boolean is_active
     }
 
     FEE_TIER {
         string fee_rule_id PK, FK
         decimal from_amount PK
-        decimal to_amount
+        decimal to_amount "NULLABLE"
         decimal fee_amount
     }
 
@@ -175,7 +190,7 @@ erDiagram
         string payment_id FK, UK
         string agent_account_id FK
         decimal amount
-        string status
+        string status "PENDING, EARNED"
         datetime created_at
     }
 
@@ -184,7 +199,7 @@ erDiagram
         string biller_id FK
         string file_name
         date settlement_date
-        string status
+        string status "PENDING, IN_PROGRESS, COMPLETED, FAILED"
         datetime uploaded_at
     }
 
@@ -199,7 +214,7 @@ erDiagram
     RECONCILIATION {
         string reconciliation_id PK
         string settlement_file_id FK
-        string status
+        string status "PENDING, IN_PROGRESS, COMPLETED, FAILED"
         datetime created_at
         datetime completed_at "NULLABLE"
     }
@@ -208,7 +223,7 @@ erDiagram
         string reconciliation_id PK, FK
         string payment_id PK, FK
         string settlement_record_id FK "NULLABLE"
-        string result
+        string result "MATCHED, MISSING, AMOUNT_MISMATCH, UNMATCHED"
         string discrepancy_reason "NULLABLE"
     }
 
@@ -216,17 +231,19 @@ erDiagram
         string notification_id PK
         string account_id FK
         string payment_id FK "NULLABLE"
-        string type
-        string status
+        string type "PAYMENT, REFUND, SECURITY"
+        string channel "SMS, PUSH, EMAIL"
+        string status "PENDING, SENT, FAILED, UNDELIVERED"
         string message
+        int retry_count
         datetime created_at
         datetime sent_at "NULLABLE"
     }
 
     AUDIT_RECORD {
         string audit_id PK
-        string actor_type
-        string actor_id
+        string actor_type "ACCOUNT, STAFF, SYSTEM"
+        string actor_id "not a FK"
         string account_id FK "NULLABLE"
         string payment_id FK "NULLABLE"
         string action
@@ -244,45 +261,41 @@ erDiagram
     FRAUD_EVALUATION {
         string evaluation_id PK
         string fraud_rule_id FK
+        string account_id FK
         string payment_id FK "NULLABLE"
         string result
         string reason
         datetime evaluated_at
     }
 
-    BILLER_CALLBACK {
-        string callback_id PK
-        string biller_id FK
-        string external_reference
-        string event_type
-        datetime received_at
-        boolean is_duplicate
-    }
-
     STAFF_USER {
         string staff_id PK
         string name
-        string role
+        string role "ADMIN, SUPPORT, FINANCE"
         boolean is_active
     }
 
-    ACCOUNT ||--o| CUSTOMER : has
-    ACCOUNT ||--o| AGENT : has
-    ACCOUNT ||--o| SYSTEM_ACCOUNT : has
-
+    ACCOUNT ||--o| CUSTOMER : is_a
+    ACCOUNT ||--o| AGENT : is_a
+    ACCOUNT ||--o| SYSTEM_ACCOUNT : is_a
     ACCOUNT ||--|| WALLET : owns
     LIMIT_CONFIG ||--o{ CUSTOMER : applies_to
 
     CUSTOMER ||--o{ PAYMENT : makes
     AGENT o|--o{ PAYMENT : assists
+    WALLET ||--o{ PAYMENT : pays_from
 
     WALLET ||--o{ LEDGER_ENTRY : contains
-    PAYMENT ||--o{ LEDGER_ENTRY : records
+    PAYMENT o|--o{ LEDGER_ENTRY : records
+    REFUND o|--o{ LEDGER_ENTRY : records
+    COMMISSION o|--o{ LEDGER_ENTRY : records
 
     PAYMENT ||--o| HOLD : reserves
     PAYMENT ||--o{ PAYMENT_EVENT : has
     PAYMENT ||--o{ REFUND_REQUEST : receives
     REFUND_REQUEST ||--o| REFUND : produces
+    STAFF_USER o|--o{ REFUND_REQUEST : reviews
+    ACCOUNT ||--o{ REFUND_REQUEST : requests
 
     ACCOUNT ||--o{ IDEMPOTENCY_KEY : owns
     PAYMENT o|--o| IDEMPOTENCY_KEY : references
@@ -290,10 +303,14 @@ erDiagram
     BILLER ||--o{ BILLER_SERVICE : offers
     BILLER_SERVICE ||--o{ SERVICE_FIELD : defines
     BILLER_SERVICE ||--o{ PAYMENT : used_for
+    BILLER ||--o{ BILLER_CALLBACK : sends
+    PAYMENT o|--o{ BILLER_CALLBACK : related_to
 
     BILLER ||--o{ FEE_RULE : defines
     FEE_RULE ||--o{ FEE_TIER : contains
     BILLER ||--o{ PROMOTION : offers
+    FEE_RULE o|--o{ PAYMENT : applied_to
+    PROMOTION o|--o{ PAYMENT : applied_to
 
     PAYMENT ||--o| COMMISSION : generates
     AGENT ||--o{ COMMISSION : earns
@@ -301,7 +318,6 @@ erDiagram
     BILLER ||--o{ SETTLEMENT_FILE : provides
     SETTLEMENT_FILE ||--o{ SETTLEMENT_RECORD : contains
     SETTLEMENT_FILE ||--o{ RECONCILIATION : processed_in
-
     RECONCILIATION ||--o{ RECONCILIATION_PAYMENT : checks
     PAYMENT ||--o{ RECONCILIATION_PAYMENT : compared_with
     SETTLEMENT_RECORD o|--o{ RECONCILIATION_PAYMENT : matched_to
@@ -309,12 +325,35 @@ erDiagram
     ACCOUNT ||--o{ NOTIFICATION : receives
     PAYMENT o|--o{ NOTIFICATION : triggers
 
+    ACCOUNT o|--o{ AUDIT_RECORD : affected_account
+    PAYMENT o|--o{ AUDIT_RECORD : audited
+
     FRAUD_RULE ||--o{ FRAUD_EVALUATION : evaluated_by
-    PAYMENT o|--o{ FRAUD_EVALUATION : evaluated_for
+    ACCOUNT ||--o{ FRAUD_EVALUATION : evaluated_for
+    PAYMENT o|--o{ FRAUD_EVALUATION : checked_in
 
-    BILLER ||--o{ BILLER_CALLBACK : sends
-
-    STAFF_USER ||--o{ REFUND_REQUEST : reviews
-
-    STAFF_USER ||--o{ AUDIT_RECORD : performs
+    %% ---------------- Notes ----------------
+    %% Balances: available and held balances are NOT stored. They are calculated from
+    %% LEDGER_ENTRY (balance_bucket) and active HOLD rows.
+    %% Payment: biller is reached through service_id. HOLD.wallet_id is reached through payment_id.
+    %% Payer wallet when an AGENT assists a payment is an open team decision.
     
+    %% UNIQUE constraints (must be implemented in the real DB):
+    %% IDEMPOTENCY_KEY: UNIQUE(account_id, key_value)  [= composite PK]
+    %% IDEMPOTENCY_KEY: UNIQUE(payment_id) when not null
+    %% BILLER_CALLBACK: UNIQUE(biller_id, external_reference, event_type)
+    %% HOLD: UNIQUE(payment_id)
+    %% REFUND: UNIQUE(refund_request_id)
+    %% COMMISSION: UNIQUE(payment_id)
+    
+    %% AUDIT_RECORD.actor_id refers to ACCOUNT, STAFF_USER or SYSTEM depending on actor_type,
+    %% so it is not a normal FK. account_id and payment_id are optional FKs.
+    
+    %% Refund rule: a failed payment releases the HOLD and writes RELEASE entries in the ledger.
+    %% It creates NO REFUND_REQUEST. REFUND_REQUEST is only for COMPLETED payments (reviewed by Support).
+    
+    %% Composite PKs: SERVICE_FIELD(service_id, field_name), FEE_TIER(fee_rule_id, from_amount),
+    %% RECONCILIATION_PAYMENT(reconciliation_id, payment_id), IDEMPOTENCY_KEY(account_id, key_value).
+    
+    %% Nullable FKs must be nullable in the real DB (see NULLABLE comments).
+    %% Enum values are stored UPPER_SNAKE. Glossary names: FundsHeld, SentToBiller.
