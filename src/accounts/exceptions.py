@@ -27,3 +27,18 @@ class AgentNotFoundError(Exception):
 
 class InvalidTopUpError(Exception):
     pass
+
+
+class InsufficientFundsError(Exception):
+    pass
+
+
+class InvalidHoldAmountError(Exception):
+    pass
+
+class HoldNotFoundError(Exception):
+    pass
+
+
+class InvalidHoldStatusError(Exception):
+    pass

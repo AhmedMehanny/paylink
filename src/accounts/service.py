@@ -9,13 +9,17 @@ from src.accounts.exceptions import (
     AgentNotFoundError,
     CustomerAlreadyExistsError,
     CustomerNotFoundError,
+    HoldNotFoundError,
+    InsufficientFundsError,
+    InvalidHoldAmountError,
+    InvalidHoldStatusError,
     InvalidTopUpError,
     KYCVerificationError,
     WalletAlreadyVerifiedError,
     WalletBlockedError,
     WalletNotFoundError,
 )
-from src.accounts.models import WalletStatus, WalletTier
+from src.accounts.models import HoldStatus, WalletStatus, WalletTier
 from src.accounts.schemas import CustomerCreate, TopUpRequest
 
 
@@ -153,3 +157,131 @@ def get_customer_transaction_history(db: Session, customer_id: int):
         )
 
     return repository.get_transaction_history(db, wallet.id)
+
+def create_wallet_hold(
+    db: Session,
+    customer_id: int,
+    amount: Decimal,
+):
+    if amount <= 0:
+        raise InvalidHoldAmountError(
+            "Hold amount must be positive"
+        )
+
+    try:
+        wallet = repository.get_wallet_by_customer_id_for_update(
+            db,
+            customer_id,
+        )
+
+        if wallet is None:
+            raise WalletNotFoundError("Wallet not found")
+
+        if wallet.status == WalletStatus.BLOCKED:
+            raise WalletBlockedError(
+                "Blocked wallet cannot reserve funds"
+            )
+
+        balances = repository.get_wallet_balances(
+            db,
+            wallet.id,
+        )
+
+        if balances["available_balance"] < amount:
+            raise InsufficientFundsError(
+                "Insufficient available balance"
+            )
+
+        hold = repository.create_hold(
+            db,
+            wallet_id=wallet.id,
+            amount=amount,
+        )
+
+        db.commit()
+        db.refresh(hold)
+
+        return hold
+
+    except Exception:
+        db.rollback()
+        raise
+
+def capture_wallet_hold(db: Session, hold_id: int):
+    try:
+        hold = repository.get_hold(db, hold_id)
+
+        if hold is None:
+            raise HoldNotFoundError("Hold not found")
+
+        wallet = repository.get_wallet_by_id_for_update(
+            db,
+            hold.wallet_id,
+        )
+
+        if wallet is None:
+            raise WalletNotFoundError("Wallet not found")
+
+        hold = repository.get_hold_for_update(db, hold_id)
+
+        if hold is None:
+            raise HoldNotFoundError("Hold not found")
+
+        if hold.status != HoldStatus.ACTIVE:
+            raise InvalidHoldStatusError(
+                "Only active holds can be captured"
+            )
+
+        debit = repository.create_debit_ledger_entry(
+            db,
+            wallet_id=wallet.id,
+            amount=hold.amount,
+        )
+
+        hold.status = HoldStatus.CAPTURED
+
+        db.commit()
+        db.refresh(hold)
+        db.refresh(debit)
+
+        return hold
+
+    except Exception:
+        db.rollback()
+        raise
+
+def release_wallet_hold(db: Session, hold_id: int):
+    try:
+        hold = repository.get_hold(db, hold_id)
+
+        if hold is None:
+            raise HoldNotFoundError("Hold not found")
+
+        wallet = repository.get_wallet_by_id_for_update(
+            db,
+            hold.wallet_id,
+        )
+
+        if wallet is None:
+            raise WalletNotFoundError("Wallet not found")
+
+        hold = repository.get_hold_for_update(db, hold_id)
+
+        if hold is None:
+            raise HoldNotFoundError("Hold not found")
+
+        if hold.status != HoldStatus.ACTIVE:
+            raise InvalidHoldStatusError(
+                "Only active holds can be released"
+            )
+
+        hold.status = HoldStatus.RELEASED
+
+        db.commit()
+        db.refresh(hold)
+
+        return hold
+
+    except Exception:
+        db.rollback()
+        raise
