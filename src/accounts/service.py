@@ -5,15 +5,17 @@ from sqlalchemy.orm import Session
 
 from src.accounts import repository
 from src.accounts.exceptions import (
+    AgentNotFoundError,
     CustomerAlreadyExistsError,
     CustomerNotFoundError,
+    InvalidTopUpError,
     KYCVerificationError,
     WalletAlreadyVerifiedError,
     WalletBlockedError,
     WalletNotFoundError,
 )
 from src.accounts.models import WalletStatus, WalletTier
-from src.accounts.schemas import CustomerCreate
+from src.accounts.schemas import CustomerCreate, TopUpRequest
 
 
 def register_customer(db: Session, data: CustomerCreate):
@@ -86,3 +88,55 @@ def verify_customer_kyc(db: Session, customer_id: int, data):
         "tier": wallet.tier.value,
         "daily_spending_limit": Decimal("30000.00"),
     }
+
+def top_up_wallet(
+    db: Session,
+    customer_id: int,
+    data: TopUpRequest,
+):
+    customer = get_customer(db, customer_id)
+
+    wallet = repository.get_wallet_by_customer_id(
+        db,
+        customer.id,
+    )
+
+    if wallet is None:
+        raise WalletNotFoundError("Wallet not found")
+
+    if wallet.status == WalletStatus.BLOCKED:
+        raise WalletBlockedError("Blocked wallet cannot be topped up")
+
+    if data.amount <= 0:
+        raise InvalidTopUpError("Top-up amount must be positive")
+
+    if data.channel == "agent_cash":
+        agent = repository.get_agent(db, data.agent_id)
+
+        if agent is None or not agent.is_active:
+            raise AgentNotFoundError("Agent not found or inactive")
+
+    try:
+        entry = repository.create_ledger_entry(
+            db,
+            wallet_id=wallet.id,
+            amount=data.amount,
+        )
+
+        db.commit()
+        db.refresh(entry)
+
+        balances = repository.get_wallet_balances(db, wallet.id)
+
+        return {
+            "message": "Wallet topped up successfully",
+            "transaction_id": entry.id,
+            "amount": entry.amount,
+            "channel": data.channel,
+            "available_balance": balances["available_balance"],
+            "created_at": entry.created_at,
+        }
+
+    except Exception:
+        db.rollback()
+        raise

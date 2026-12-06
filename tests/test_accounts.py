@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from src.accounts.models import (
+    Agent,
     Hold,
     HoldStatus,
     LedgerEntry,
@@ -266,3 +267,191 @@ def test_already_verified_wallet_cannot_upgrade(client, db_session):
     )
 
     assert response.status_code == 409
+
+def test_successful_simulated_card_top_up(client, db_session):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+
+    wallet = db_session.query(Wallet).filter_by(
+        customer_id=customer_id
+    ).first()
+
+    db_session.add(
+        LedgerEntry(
+            wallet_id=wallet.id,
+            entry_type=LedgerEntryType.CREDIT,
+            amount=Decimal("100.00"),
+        )
+    )
+    db_session.commit()
+
+    response = client.post(
+        f"/accounts/{customer_id}/top-up",
+        json={
+            "amount": "250.00",
+            "channel": "simulated_card",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["amount"] == "250.00"
+    assert response.json()["available_balance"] == "350.00"
+
+    entries = db_session.query(LedgerEntry).filter_by(
+        wallet_id=wallet.id
+    ).all()
+
+    assert len(entries) == 2
+    assert entries[-1].entry_type == LedgerEntryType.CREDIT
+    assert entries[-1].amount == Decimal("250.00")
+
+
+def test_successful_agent_cash_top_up(client, db_session):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+
+    wallet = db_session.query(Wallet).filter_by(
+        customer_id=customer_id
+    ).first()
+
+    agent = Agent(
+        full_name="Test Agent",
+        is_active=True,
+    )
+    db_session.add(agent)
+    db_session.commit()
+    db_session.refresh(agent)
+
+    db_session.add(
+        LedgerEntry(
+            wallet_id=wallet.id,
+            entry_type=LedgerEntryType.CREDIT,
+            amount=Decimal("100.00"),
+        )
+    )
+    db_session.commit()
+
+    response = client.post(
+        f"/accounts/{customer_id}/top-up",
+        json={
+            "amount": "250.00",
+            "channel": "agent_cash",
+            "agent_id": agent.id,
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["amount"] == "250.00"
+    assert response.json()["available_balance"] == "350.00"
+
+    entries = db_session.query(LedgerEntry).filter_by(
+        wallet_id=wallet.id
+    ).all()
+
+    assert len(entries) == 2
+    assert entries[-1].entry_type == LedgerEntryType.CREDIT
+
+
+def test_agent_cash_top_up_with_nonexistent_agent(client):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+
+    response = client.post(
+        f"/accounts/{customer_id}/top-up",
+        json={
+            "amount": "250.00",
+            "channel": "agent_cash",
+            "agent_id": 999,
+        },
+    )
+
+    assert response.status_code == 403
+
+
+def test_agent_cash_top_up_with_inactive_agent(client, db_session):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+
+    agent = Agent(
+        full_name="Inactive Agent",
+        is_active=False,
+    )
+    db_session.add(agent)
+    db_session.commit()
+    db_session.refresh(agent)
+
+    response = client.post(
+        f"/accounts/{customer_id}/top-up",
+        json={
+            "amount": "250.00",
+            "channel": "agent_cash",
+            "agent_id": agent.id,
+        },
+    )
+
+    assert response.status_code == 403
+
+
+def test_top_up_rejects_zero_amount(client, db_session):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+
+    wallet = db_session.query(Wallet).filter_by(
+        customer_id=customer_id
+    ).first()
+
+    response = client.post(
+        f"/accounts/{customer_id}/top-up",
+        json={
+            "amount": "0.00",
+            "channel": "simulated_card",
+        },
+    )
+
+    assert response.status_code == 422
+
+    entries = db_session.query(LedgerEntry).filter_by(
+        wallet_id=wallet.id
+    ).all()
+
+    assert len(entries) == 0

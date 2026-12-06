@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.accounts.models import (
+    Agent,
     Customer,
     Hold,
     HoldStatus,
@@ -85,3 +86,23 @@ def get_transaction_history(db: Session, wallet_id: int):
         .where(LedgerEntry.wallet_id == wallet_id)
         .order_by(LedgerEntry.created_at.desc())
     ).all()
+
+def get_agent(db: Session, agent_id: int):
+    return db.get(Agent, agent_id)
+
+
+def create_ledger_entry(
+    db: Session,
+    wallet_id: int,
+    amount: Decimal,
+):
+    entry = LedgerEntry(
+        wallet_id=wallet_id,
+        entry_type=LedgerEntryType.CREDIT,
+        amount=amount,
+    )
+
+    db.add(entry)
+    db.flush()
+
+    return entry

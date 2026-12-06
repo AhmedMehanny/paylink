@@ -1,7 +1,15 @@
 import re
+from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 
 class CustomerCreate(BaseModel):
@@ -54,3 +62,31 @@ class KYCVerificationResponse(BaseModel):
     message: str
     tier: str
     daily_spending_limit: Decimal
+
+class TopUpRequest(BaseModel):
+    amount: Decimal = Field(
+        gt=0,
+        max_digits=12,
+        decimal_places=2,
+    )
+    channel: Literal["simulated_card", "agent_cash"]
+    agent_id: int | None = None
+
+    @model_validator(mode="after")
+    def validate_agent(self):
+        if self.channel == "agent_cash" and self.agent_id is None:
+            raise ValueError("Agent ID is required for agent cash top-up")
+
+        if self.channel == "simulated_card" and self.agent_id is not None:
+            raise ValueError("Agent ID is not allowed for simulated card")
+
+        return self
+
+
+class TopUpResponse(BaseModel):
+    message: str
+    transaction_id: int
+    amount: Decimal
+    channel: str
+    available_balance: Decimal
+    created_at: datetime

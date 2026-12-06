@@ -133,3 +133,13 @@ class Hold(Base):
     )
 
     wallet: Mapped["Wallet"] = relationship(back_populates="holds")
+
+class Agent(Base):
+    __tablename__ = "agents"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        default=True,
+        nullable=False,
+    )
