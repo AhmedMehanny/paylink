@@ -1,5 +1,14 @@
 from decimal import Decimal
 
+import pytest
+
+from src.accounts import repository
+from src.accounts.exceptions import (
+    HoldNotFoundError,
+    InsufficientFundsError,
+    InvalidHoldAmountError,
+    InvalidHoldStatusError,
+)
 from src.accounts.models import (
     Agent,
     Hold,
@@ -9,6 +18,11 @@ from src.accounts.models import (
     Wallet,
     WalletStatus,
     WalletTier,
+)
+from src.accounts.service import (
+    capture_wallet_hold,
+    create_wallet_hold,
+    release_wallet_hold,
 )
 
 
@@ -531,3 +545,302 @@ def test_get_transaction_history_for_nonexistent_customer(client):
     response = client.get("/accounts/999/transactions")
 
     assert response.status_code == 404
+
+def test_create_wallet_hold_success(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+    db_session.flush()
+
+    wallet = repository.get_wallet_by_customer_id(
+        db_session,
+        customer.id,
+    )
+
+    repository.create_ledger_entry(
+        db_session,
+        wallet.id,
+        Decimal("100.00"),
+    )
+    db_session.commit()
+
+    hold = create_wallet_hold(
+        db_session,
+        customer.id,
+        Decimal("80.00"),
+    )
+
+    balances = repository.get_wallet_balances(
+        db_session,
+        wallet.id,
+    )
+
+    assert hold.amount == Decimal("80.00")
+    assert hold.status == HoldStatus.ACTIVE
+    assert balances["available_balance"] == Decimal("20.00")
+    assert balances["held_balance"] == Decimal("80.00")
+
+
+def test_create_wallet_hold_insufficient_funds(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+    db_session.flush()
+
+    wallet = repository.get_wallet_by_customer_id(
+        db_session,
+        customer.id,
+    )
+
+    repository.create_ledger_entry(
+        db_session,
+        wallet.id,
+        Decimal("100.00"),
+    )
+    db_session.commit()
+
+    with pytest.raises(InsufficientFundsError):
+        create_wallet_hold(
+            db_session,
+            customer.id,
+            Decimal("150.00"),
+        )
+
+    assert db_session.query(Hold).filter_by(
+        wallet_id=wallet.id
+    ).count() == 0
+
+    assert db_session.query(LedgerEntry).filter_by(
+        wallet_id=wallet.id,
+        entry_type=LedgerEntryType.DEBIT,
+    ).count() == 0
+
+
+def test_create_wallet_hold_rejects_zero_amount(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+    db_session.commit()
+
+    with pytest.raises(InvalidHoldAmountError):
+        create_wallet_hold(
+            db_session,
+            customer.id,
+            Decimal("0.00"),
+        )
+
+
+def test_create_wallet_hold_rejects_negative_amount(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+    db_session.commit()
+
+    with pytest.raises(InvalidHoldAmountError):
+        create_wallet_hold(
+            db_session,
+            customer.id,
+            Decimal("-10.00"),
+        )
+
+
+def test_capture_wallet_hold_success(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+    db_session.flush()
+
+    wallet = repository.get_wallet_by_customer_id(
+        db_session,
+        customer.id,
+    )
+
+    repository.create_ledger_entry(
+        db_session,
+        wallet.id,
+        Decimal("100.00"),
+    )
+    db_session.commit()
+
+    hold = create_wallet_hold(
+        db_session,
+        customer.id,
+        Decimal("80.00"),
+    )
+
+    captured_hold = capture_wallet_hold(
+        db_session,
+        hold.id,
+    )
+
+    balances = repository.get_wallet_balances(
+        db_session,
+        wallet.id,
+    )
+
+    assert captured_hold.status == HoldStatus.CAPTURED
+    assert balances["available_balance"] == Decimal("20.00")
+    assert balances["held_balance"] == Decimal("0.00")
+
+    debits = db_session.query(LedgerEntry).filter_by(
+        wallet_id=wallet.id,
+        entry_type=LedgerEntryType.DEBIT,
+    ).all()
+
+    assert len(debits) == 1
+    assert debits[0].amount == Decimal("80.00")
+
+
+def test_release_wallet_hold_success(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+    db_session.flush()
+
+    wallet = repository.get_wallet_by_customer_id(
+        db_session,
+        customer.id,
+    )
+
+    repository.create_ledger_entry(
+        db_session,
+        wallet.id,
+        Decimal("100.00"),
+    )
+    db_session.commit()
+
+    hold = create_wallet_hold(
+        db_session,
+        customer.id,
+        Decimal("80.00"),
+    )
+
+    released_hold = release_wallet_hold(
+        db_session,
+        hold.id,
+    )
+
+    balances = repository.get_wallet_balances(
+        db_session,
+        wallet.id,
+    )
+
+    assert released_hold.status == HoldStatus.RELEASED
+    assert balances["available_balance"] == Decimal("100.00")
+    assert balances["held_balance"] == Decimal("0.00")
+
+    debit_count = db_session.query(LedgerEntry).filter_by(
+        wallet_id=wallet.id,
+        entry_type=LedgerEntryType.DEBIT,
+    ).count()
+
+    assert debit_count == 0
+
+
+def test_capture_already_captured_hold_fails(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+    db_session.flush()
+
+    wallet = repository.get_wallet_by_customer_id(
+        db_session,
+        customer.id,
+    )
+
+    repository.create_ledger_entry(
+        db_session,
+        wallet.id,
+        Decimal("100.00"),
+    )
+    db_session.commit()
+
+    hold = create_wallet_hold(
+        db_session,
+        customer.id,
+        Decimal("80.00"),
+    )
+
+    capture_wallet_hold(db_session, hold.id)
+
+    with pytest.raises(InvalidHoldStatusError):
+        capture_wallet_hold(db_session, hold.id)
+
+    debit_count = db_session.query(LedgerEntry).filter_by(
+        wallet_id=wallet.id,
+        entry_type=LedgerEntryType.DEBIT,
+    ).count()
+
+    assert debit_count == 1
+
+
+def test_release_already_released_hold_fails(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+    db_session.flush()
+
+    wallet = repository.get_wallet_by_customer_id(
+        db_session,
+        customer.id,
+    )
+
+    repository.create_ledger_entry(
+        db_session,
+        wallet.id,
+        Decimal("100.00"),
+    )
+    db_session.commit()
+
+    hold = create_wallet_hold(
+        db_session,
+        customer.id,
+        Decimal("80.00"),
+    )
+
+    release_wallet_hold(db_session, hold.id)
+
+    with pytest.raises(InvalidHoldStatusError):
+        release_wallet_hold(db_session, hold.id)
+
+    balances = repository.get_wallet_balances(
+        db_session,
+        wallet.id,
+    )
+
+    assert balances["available_balance"] == Decimal("100.00")
+    assert balances["held_balance"] == Decimal("0.00")
+
+
+def test_capture_nonexistent_hold_fails(db_session):
+    with pytest.raises(HoldNotFoundError):
+        capture_wallet_hold(db_session, 99999)
+
+
+def test_release_nonexistent_hold_fails(db_session):
+    with pytest.raises(HoldNotFoundError):
+        release_wallet_hold(db_session, 99999)

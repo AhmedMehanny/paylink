@@ -109,3 +109,61 @@ def create_ledger_entry(
     db.flush()
 
     return entry
+
+
+def get_wallet_by_customer_id_for_update(db: Session, customer_id: int):
+    return db.scalar(
+        select(Wallet)
+        .where(Wallet.customer_id == customer_id)
+        .with_for_update()
+    )
+
+
+def create_hold(db: Session, wallet_id: int, amount: Decimal):
+    hold = Hold(
+        wallet_id=wallet_id,
+        amount=amount,
+        status=HoldStatus.ACTIVE,
+    )
+
+    db.add(hold)
+    db.flush()
+
+    return hold
+
+
+def get_hold(db: Session, hold_id: int):
+    return db.get(Hold, hold_id)
+
+
+def get_hold_for_update(db: Session, hold_id: int):
+    return db.scalar(
+        select(Hold)
+        .where(Hold.id == hold_id)
+        .with_for_update()
+    )
+
+
+def get_wallet_by_id_for_update(db: Session, wallet_id: int):
+    return db.scalar(
+        select(Wallet)
+        .where(Wallet.id == wallet_id)
+        .with_for_update()
+    )
+
+
+def create_debit_ledger_entry(
+    db: Session,
+    wallet_id: int,
+    amount: Decimal,
+):
+    entry = LedgerEntry(
+        wallet_id=wallet_id,
+        entry_type=LedgerEntryType.DEBIT,
+        amount=amount,
+    )
+
+    db.add(entry)
+    db.flush()
+
+    return entry
