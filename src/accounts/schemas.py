@@ -90,3 +90,12 @@ class TopUpResponse(BaseModel):
     channel: str
     available_balance: Decimal
     created_at: datetime
+
+
+class TransactionHistoryResponse(BaseModel):
+    id: int
+    entry_type: str
+    amount: Decimal
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)

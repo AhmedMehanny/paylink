@@ -455,3 +455,79 @@ def test_top_up_rejects_zero_amount(client, db_session):
     ).all()
 
     assert len(entries) == 0
+
+
+
+def test_get_transaction_history(client, db_session):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+
+    wallet = db_session.query(Wallet).filter_by(
+        customer_id=customer_id
+    ).first()
+
+    first_entry = LedgerEntry(
+        wallet_id=wallet.id,
+        entry_type=LedgerEntryType.CREDIT,
+        amount=Decimal("100.00"),
+    )
+
+    second_entry = LedgerEntry(
+        wallet_id=wallet.id,
+        entry_type=LedgerEntryType.DEBIT,
+        amount=Decimal("25.50"),
+    )
+
+    db_session.add_all([first_entry, second_entry])
+    db_session.commit()
+
+    db_session.refresh(first_entry)
+    db_session.refresh(second_entry)
+
+    response = client.get(
+        f"/accounts/{customer_id}/transactions"
+    )
+
+    assert response.status_code == 200
+
+    transactions = response.json()
+
+    assert len(transactions) == 2
+    assert transactions[0]["amount"] == "25.50"
+    assert transactions[0]["entry_type"] == "Debit"
+    assert transactions[1]["amount"] == "100.00"
+    assert transactions[1]["entry_type"] == "Credit"
+
+
+def test_get_empty_transaction_history(client):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+
+    response = client.get(
+        f"/accounts/{customer_id}/transactions"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_get_transaction_history_for_nonexistent_customer(client):
+    response = client.get("/accounts/999/transactions")
+
+    assert response.status_code == 404
