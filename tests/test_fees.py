@@ -1,6 +1,8 @@
 from datetime import date
 from decimal import Decimal as D
-import pytest 
+
+import pytest
+
 from src.fees import FeeCalculator, Promotion
 
 d = date(2026, 12, 3)
@@ -30,10 +32,10 @@ def test_promotion_inclusive_and_scoped():
     c = FeeCalculator()
     c.set_promotion(Promotion("AquaCo", date(2026, 12, 1), date(2026, 12, 7)))
     for day in (1, 3, 7):
-        assert c.calculate("AquaCo", D("200"), date(2026, 12, day)) == D("0.00")
-    assert c.calculate("AquaCo", D("200"), date(2026, 11, 30)) == D("2.50")
-    assert c.calculate("AquaCo", D("200"), date(2026, 12, 8)) == D("2.50")
-    assert c.calculate("ElectroCo", D("200"), d) == D("2.50")
+        assert c.calculate("AquaCo", D(200), date(2026, 12, day)) == D("0.00")
+    assert c.calculate("AquaCo", D(200), date(2026, 11, 30)) == D("2.50")
+    assert c.calculate("AquaCo", D(200), date(2026, 12, 8)) == D("2.50")
+    assert c.calculate("ElectroCo", D(200), d) == D("2.50")
 
 def test_promotion_validation():
     Promotion("AquaCo", d, d)  # one-day promotion is allowed
@@ -49,11 +51,11 @@ def test_commission():
 def test_admin_change_without_redeploy():
     c = FeeCalculator()
     c.update_rule("ElectroCo", {"type": "fixed", "amount": "3.00"})
-    assert c.total("ElectroCo", D("350"), d) == D("353.00")
+    assert c.total("ElectroCo", D(350), d) == D("353.00")
 
 def test_invalid_update_keeps_old_value():
     c = FeeCalculator()
     with pytest.raises(ValueError):
         c.update_rule("ElectroCo", {"type": "fixed", "amount": "-1"})
-    assert c.calculate("ElectroCo", D("350"), d) == D("2.50")
+    assert c.calculate("ElectroCo", D(350), d) == D("2.50")
 
