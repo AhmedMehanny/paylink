@@ -4,9 +4,17 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+
 from src.accounts import models  # noqa: F401
 from src.main import app
 from src.shared.database import Base, get_db
+
+from decimal import Decimal
+
+from src.accounts import service as accounts_service
+from src.accounts.schemas import CustomerCreate, TopUpRequest
+from src.billers.gateway import FakeBillerGateway
+from src.payments import models as payments_models  # noqa: F401
 
 
 @pytest.fixture
@@ -55,3 +63,46 @@ def db_session(test_db):
         yield db
     finally:
         db.close()
+
+@pytest.fixture
+def db(db_session):
+    """Alias used by the payments tests."""
+    return db_session
+
+
+@pytest.fixture
+def gateway():
+    return FakeBillerGateway()
+
+
+@pytest.fixture
+def make_customer(db_session):
+    counter = {"n": 0}
+
+    def _make(balance: str = "1000.00"):
+        counter["n"] += 1
+        n = counter["n"]
+        customer = accounts_service.register_customer(
+            db_session,
+            CustomerCreate(
+                full_name=f"Test User {n}",
+                mobile_number=f"0101234{n:04d}",
+                national_id=f"{n:014d}",
+            ),
+        )
+        if Decimal(balance) > 0:
+            accounts_service.top_up_wallet(
+                db_session,
+                customer.id,
+                TopUpRequest(amount=Decimal(balance), channel="simulated_card"),
+            )
+        return customer
+
+    return _make
+
+
+
+
+
+
+

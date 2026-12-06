@@ -1,0 +1,41 @@
+from datetime import datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.payments.models import PaymentStatus
+
+
+class PaymentCreate(BaseModel):
+    customer_id: int
+    subscriber_number: str = Field(min_length=5, max_length=30, pattern=r"^\d+$")
+    bill_amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+
+
+class PaymentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    customer_id: int
+    subscriber_number: str
+    bill_amount: Decimal
+    fee_amount: Decimal
+    total_amount: Decimal
+    status: PaymentStatus
+    external_reference: str
+    failure_reason: str | None
+    error_code: str | None
+    retry_count: int
+    next_retry_at: datetime | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class PaymentEventResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    from_status: PaymentStatus | None
+    to_status: PaymentStatus
+    reason: str | None
+    created_at: datetime
