@@ -1,7 +1,8 @@
 import pytest
 
 from src.payments.exceptions import InvalidPaymentTransitionError
-from src.payments.models import Payment, PaymentStatus as S, apply_transition, get_state
+from src.payments.models import Payment, apply_transition, get_state
+from src.payments.models import PaymentStatus as S
 
 VALID = [
     (S.INITIATED, S.FUNDS_HELD),

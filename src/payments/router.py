@@ -8,9 +8,9 @@ from src.accounts.exceptions import (
     WalletBlockedError,
     WalletNotFoundError,
 )
+from src.billers.gateway import BillerGateway, FakeBillerGateway
 from src.payments import service
 from src.payments.exceptions import IdempotencyConflictError, PaymentNotFoundError
-from src.billers.gateway import BillerGateway, FakeBillerGateway
 from src.payments.schemas import (
     PaymentCreate,
     PaymentEventResponse,

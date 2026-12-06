@@ -1,6 +1,6 @@
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -15,7 +15,8 @@ from src.billers.gateway import (
 )
 from src.payments import service
 from src.payments.exceptions import IdempotencyConflictError
-from src.payments.models import Payment, PaymentStatus as S
+from src.payments.models import Payment
+from src.payments.models import PaymentStatus as S
 from src.payments.schemas import PaymentCreate
 
 
@@ -39,7 +40,7 @@ def statuses(db, payment):
 
 
 def future(days=1):
-    return datetime.now(timezone.utc) + timedelta(days=days)
+    return datetime.now(UTC) + timedelta(days=days)
 
 
 # ---------------------------------------------------------------- lifecycle
@@ -54,7 +55,7 @@ def test_successful_payment_lifecycle(db, gateway, make_customer):
     ]
     assert balances(db, customer) == {
         "available_balance": Decimal("900.00"),
-        "held_balance": Decimal("0"),
+        "held_balance": Decimal(0),
     }
 
 
@@ -66,7 +67,7 @@ def test_biller_failure_releases_hold(db, make_customer):
     assert payment.status == S.FAILED
     assert payment.error_code == "BILLER_REJECTED"
     assert balances(db, customer)["available_balance"] == Decimal("1000.00")
-    assert balances(db, customer)["held_balance"] == Decimal("0")
+    assert balances(db, customer)["held_balance"] == Decimal(0)
 
 
 # ------------------------------------------------------ insufficient balance
@@ -157,7 +158,7 @@ def test_retry_resolves_unknown_when_biller_processed_it(db, make_customer):
     assert resolved.retry_count == 1
     assert balances(db, customer) == {
         "available_balance": Decimal("900.00"),
-        "held_balance": Decimal("0"),
+        "held_balance": Decimal(0),
     }
 
 
@@ -211,7 +212,7 @@ def test_retry_does_not_run_before_due_time(db, make_customer):
     processed = service.retry_unknown_payments(
         db,
         gateway,
-        now=datetime.now(timezone.utc),
+        now=datetime.now(UTC),
     )
 
     assert processed == []
@@ -283,7 +284,7 @@ def test_reconciliation_completes_successful_payment(db, make_customer):
     assert resolved.id == payment.id
     assert resolved.status == S.COMPLETED
     assert gateway.checked_references == [payment.external_reference]
-    assert balances(db, customer)["held_balance"] == Decimal("0")
+    assert balances(db, customer)["held_balance"] == Decimal(0)
 
 
 def test_reconciliation_marks_failed_payment(db, make_customer):
@@ -301,7 +302,7 @@ def test_reconciliation_marks_failed_payment(db, make_customer):
     assert resolved.status == S.FAILED
     assert resolved.error_code == "BILLER_REJECTED"
     assert balances(db, customer)["available_balance"] == Decimal("1000.00")
-    assert balances(db, customer)["held_balance"] == Decimal("0")
+    assert balances(db, customer)["held_balance"] == Decimal(0)
 
 
 def test_reconciliation_pending_moves_payment_to_unknown(
@@ -360,4 +361,4 @@ def test_reconciliation_resends_when_biller_returns_not_found(
 
     # The resend must use the original external reference.
     assert gateway.sent_references == [payment.external_reference]
-    assert balances(db, customer)["held_balance"] == Decimal("0")
+    assert balances(db, customer)["held_balance"] == Decimal(0)

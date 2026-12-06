@@ -12,7 +12,6 @@ from src.payments.models import (
     PaymentStatus,
 )
 
-
 # Statuses whose money counts against the daily limit
 _COUNTED = (
     PaymentStatus.FUNDS_HELD,

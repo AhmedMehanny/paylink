@@ -2,10 +2,9 @@
 import hashlib
 import json
 import uuid
-
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy.exc import IntegrityError
@@ -19,14 +18,12 @@ from src.accounts.exceptions import (
     WalletNotFoundError,
 )
 from src.accounts.models import Wallet, WalletStatus, WalletTier
-
 from src.billers.gateway import (
     BillerGateway,
     BillerResult,
     BillerStatus,
     BillerTimeoutError,
 )
-
 from src.payments import repository
 from src.payments.exceptions import (
     IdempotencyConflictError,
@@ -35,7 +32,6 @@ from src.payments.exceptions import (
 )
 from src.payments.models import Payment, PaymentStatus, apply_transition
 from src.payments.schemas import PaymentCreate
-
 
 # --------------------------------------------------
 # Business rules
@@ -204,9 +200,9 @@ def _replay(db: Session, record, fingerprint: str) -> Payment:
 
 def _to_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
+        return value.replace(tzinfo=UTC)
 
-    return value.astimezone(timezone.utc)
+    return value.astimezone(UTC)
 
 
 # --------------------------------------------------
@@ -326,7 +322,7 @@ def _process(db, payment, wallet, gateway, chain) -> Payment:
         wallet=wallet,
         payment_id=payment.id,
         amount=payment.total_amount,
-        now=datetime.now(timezone.utc),
+        now=datetime.now(UTC),
     )
 
     try:
@@ -446,7 +442,7 @@ def _mark_unknown(db, payment, reason: str) -> Payment:
 
     _schedule_next_retry(
         payment,
-        datetime.now(timezone.utc),
+        datetime.now(UTC),
     )
 
     db.commit()
@@ -519,7 +515,7 @@ def retry_unknown_payments(
     now: datetime | None = None,
 ) -> list[Payment]:
 
-    now = _to_utc(now or datetime.now(timezone.utc))
+    now = _to_utc(now or datetime.now(UTC))
 
     processed = []
 
@@ -555,7 +551,7 @@ def reconcile_sent_payments(
     now: datetime | None = None,
 ) -> list[Payment]:
 
-    now = _to_utc(now or datetime.now(timezone.utc))
+    now = _to_utc(now or datetime.now(UTC))
 
     cutoff = now - timedelta(
         seconds=SENT_TO_BILLER_TIMEOUT_SECONDS

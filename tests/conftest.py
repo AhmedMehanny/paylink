@@ -1,20 +1,18 @@
+from decimal import Decimal
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-
 from src.accounts import models  # noqa: F401
-from src.main import app
-from src.shared.database import Base, get_db
-
-from decimal import Decimal
-
 from src.accounts import service as accounts_service
 from src.accounts.schemas import CustomerCreate, TopUpRequest
 from src.billers.gateway import FakeBillerGateway
+from src.main import app
 from src.payments import models as payments_models  # noqa: F401
+from src.shared.database import Base, get_db
 
 
 @pytest.fixture
