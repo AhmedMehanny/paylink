@@ -1,0 +1,87 @@
+from decimal import Decimal
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from src.accounts.models import (
+    Customer,
+    Hold,
+    HoldStatus,
+    LedgerEntry,
+    LedgerEntryType,
+    Wallet,
+)
+
+
+def get_customer_by_mobile(db: Session, mobile_number: str):
+    return db.scalar(
+        select(Customer).where(Customer.mobile_number == mobile_number)
+    )
+
+
+def get_customer_by_national_id(db: Session, national_id: str):
+    return db.scalar(
+        select(Customer).where(Customer.national_id == national_id)
+    )
+
+
+def create_customer(db: Session, full_name: str, mobile_number: str,
+                    national_id: str):
+    customer = Customer(
+        full_name=full_name,
+        mobile_number=mobile_number,
+        national_id=national_id,
+    )
+    db.add(customer)
+    db.flush()
+
+    wallet = Wallet(customer_id=customer.id)
+    db.add(wallet)
+    db.flush()
+
+    return customer
+
+
+def get_wallet_by_customer_id(db: Session, customer_id: int):
+    return db.scalar(
+        select(Wallet).where(Wallet.customer_id == customer_id)
+    )
+
+
+def get_wallet_balances(db: Session, wallet_id: int):
+    credits = db.scalar(
+        select(func.coalesce(func.sum(LedgerEntry.amount), 0)).where(
+            LedgerEntry.wallet_id == wallet_id,
+            LedgerEntry.entry_type == LedgerEntryType.CREDIT,
+        )
+    )
+
+    debits = db.scalar(
+        select(func.coalesce(func.sum(LedgerEntry.amount), 0)).where(
+            LedgerEntry.wallet_id == wallet_id,
+            LedgerEntry.entry_type == LedgerEntryType.DEBIT,
+        )
+    )
+
+    held = db.scalar(
+        select(func.coalesce(func.sum(Hold.amount), 0)).where(
+            Hold.wallet_id == wallet_id,
+            Hold.status == HoldStatus.ACTIVE,
+        )
+    )
+
+    held = Decimal(str(held))
+    available = Decimal(str(credits)) - Decimal(str(debits)) - held
+
+    return {
+        "available_balance": available,
+        "held_balance": held,
+    }
+
+
+def get_transaction_history(db: Session, wallet_id: int):
+    return db.scalars(
+        select(LedgerEntry)
+        .where(LedgerEntry.wallet_id == wallet_id)
+        .order_by(LedgerEntry.created_at.desc())
+    ).all()
