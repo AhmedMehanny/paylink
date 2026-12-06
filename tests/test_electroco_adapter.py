@@ -7,6 +7,7 @@ import pytest
 from src.billers.electroco import ElectroCoGateway
 from src.billers.gateway import BillerStatus, BillerTimeoutError
 
+
 def make_gateway(handler):
     client = httpx.Client(
         base_url="http://electroco.test",
