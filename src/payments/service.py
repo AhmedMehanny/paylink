@@ -1,0 +1,625 @@
+
+import hashlib
+import json
+import uuid
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from src.accounts import repository as accounts_repository
+from src.accounts import service as accounts_service
+from src.accounts.exceptions import (
+    InsufficientFundsError,
+    WalletBlockedError,
+    WalletNotFoundError,
+)
+from src.accounts.models import Wallet, WalletStatus, WalletTier
+from src.billers.gateway import (
+    BillerGateway,
+    BillerResult,
+    BillerStatus,
+    BillerTimeoutError,
+)
+from src.payments import repository
+from src.payments.exceptions import (
+    IdempotencyConflictError,
+    PaymentNotFoundError,
+    PaymentRejectedError,
+)
+from src.payments.models import Payment, PaymentStatus, apply_transition
+from src.payments.schemas import PaymentCreate
+
+# --------------------------------------------------
+# Business rules
+# --------------------------------------------------
+
+MIN_PAYMENT = Decimal("1.00")
+MAX_PAYMENT = Decimal("10000.00")
+
+DAILY_LIMITS = {
+    WalletTier.BASIC: Decimal("5000.00"),
+    WalletTier.VERIFIED: Decimal("30000.00"),
+}
+
+VELOCITY_MAX_PAYMENTS = 5
+VELOCITY_WINDOW_SECONDS = 60
+
+MAX_RETRIES = 5
+RETRY_BASE_SECONDS = 30
+
+SENT_TO_BILLER_TIMEOUT_SECONDS = 120
+
+S = PaymentStatus
+
+
+# --------------------------------------------------
+# Fraud checks - Chain of Responsibility
+# --------------------------------------------------
+
+@dataclass
+class FraudContext:
+    db: Session
+    wallet: Wallet
+    payment_id: int
+    amount: Decimal
+    now: datetime
+
+
+class FraudCheck(ABC):
+
+    def __init__(self) -> None:
+        self._next: FraudCheck | None = None
+
+    def set_next(self, nxt: "FraudCheck") -> "FraudCheck":
+        self._next = nxt
+        return nxt
+
+    def handle(self, ctx: FraudContext) -> None:
+        self.check(ctx)
+
+        if self._next is not None:
+            self._next.handle(ctx)
+
+    @abstractmethod
+    def check(self, ctx: FraudContext) -> None:
+        ...
+
+
+class AmountRangeCheck(FraudCheck):
+
+    def check(self, ctx: FraudContext) -> None:
+        if not (MIN_PAYMENT <= ctx.amount <= MAX_PAYMENT):
+            raise PaymentRejectedError(
+                "AMOUNT_OUT_OF_RANGE",
+                f"Payment amount must be between {MIN_PAYMENT} and {MAX_PAYMENT}",
+            )
+
+
+class DailyLimitCheck(FraudCheck):
+
+    def check(self, ctx: FraudContext) -> None:
+        limit = DAILY_LIMITS[ctx.wallet.tier]
+
+        day_start = ctx.now.replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0,
+        )
+
+        spent = repository.sum_spent_since(
+            ctx.db,
+            ctx.wallet.id,
+            day_start,
+            ctx.payment_id,
+        )
+
+        if spent + ctx.amount > limit:
+            raise PaymentRejectedError(
+                "DAILY_LIMIT_EXCEEDED",
+                f"Daily spending limit of {limit} exceeded",
+            )
+
+
+class VelocityCheck(FraudCheck):
+
+    def check(self, ctx: FraudContext) -> None:
+        since = ctx.now - timedelta(seconds=VELOCITY_WINDOW_SECONDS)
+
+        recent = repository.count_payments_since(
+            ctx.db,
+            ctx.wallet.id,
+            since,
+            ctx.payment_id,
+        )
+
+        if recent >= VELOCITY_MAX_PAYMENTS:
+            raise PaymentRejectedError(
+                "VELOCITY_LIMIT_EXCEEDED",
+                "Too many payments in a short time, please try again later",
+            )
+
+
+def build_default_chain() -> FraudCheck:
+    head = AmountRangeCheck()
+    head.set_next(DailyLimitCheck()).set_next(VelocityCheck())
+    return head
+
+
+# --------------------------------------------------
+# Helpers
+# --------------------------------------------------
+
+def calculate_fee(_bill_amount: Decimal) -> Decimal:
+    # Placeholder for FeeRule / Promotion logic
+    return Decimal("0.00")
+
+
+def _fingerprint(data: PaymentCreate) -> str:
+    payload = json.dumps(
+        {
+            "customer_id": data.customer_id,
+            "subscriber_number": data.subscriber_number,
+            "bill_amount": f"{data.bill_amount:.2f}",
+        },
+        sort_keys=True,
+    )
+
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _transition(
+    db: Session,
+    payment: Payment,
+    target: PaymentStatus,
+    reason: str | None = None,
+) -> None:
+    previous = apply_transition(payment, target)
+
+    repository.add_event(
+        db,
+        payment.id,
+        previous,
+        target,
+        reason,
+    )
+
+
+def _replay(db: Session, record, fingerprint: str) -> Payment:
+    if record.request_fingerprint != fingerprint:
+        raise IdempotencyConflictError(
+            "Idempotency-Key was already used with a different request"
+        )
+
+    return repository.get_payment(db, record.payment_id)
+
+
+def _to_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+
+    return value.astimezone(UTC)
+
+
+# --------------------------------------------------
+# Public API
+# --------------------------------------------------
+
+def initiate_payment(
+    db: Session,
+    data: PaymentCreate,
+    idempotency_key: str,
+    gateway: BillerGateway,
+    fraud_chain: FraudCheck | None = None,
+) -> Payment:
+
+    fingerprint = _fingerprint(data)
+
+    existing = repository.get_idempotency_key(
+        db,
+        data.customer_id,
+        idempotency_key,
+    )
+
+    if existing is not None:
+        return _replay(db, existing, fingerprint)
+
+    customer = accounts_service.get_customer(db, data.customer_id)
+
+    wallet = accounts_repository.get_wallet_by_customer_id(
+        db,
+        customer.id,
+    )
+
+    if wallet is None:
+        raise WalletNotFoundError("Wallet not found")
+
+    if wallet.status == WalletStatus.BLOCKED:
+        raise WalletBlockedError("Blocked wallet cannot make payments")
+
+    fee = calculate_fee(data.bill_amount)
+
+    try:
+        payment = repository.create_payment(
+            db,
+            customer_id=customer.id,
+            wallet_id=wallet.id,
+            subscriber_number=data.subscriber_number,
+            bill_amount=data.bill_amount,
+            fee_amount=fee,
+            total_amount=data.bill_amount + fee,
+            status=S.INITIATED,
+            external_reference=uuid.uuid4().hex,
+        )
+
+        repository.create_idempotency_key(
+            db,
+            customer.id,
+            idempotency_key,
+            fingerprint,
+            payment.id,
+        )
+
+        repository.add_event(
+            db,
+            payment.id,
+            None,
+            S.INITIATED,
+            "Payment initiated",
+        )
+
+        db.commit()
+
+    except IntegrityError:
+        db.rollback()
+
+        existing = repository.get_idempotency_key(
+            db,
+            data.customer_id,
+            idempotency_key,
+        )
+
+        if existing is None:
+            raise
+
+        return _replay(db, existing, fingerprint)
+
+    return _process(
+        db,
+        payment,
+        wallet,
+        gateway,
+        fraud_chain or build_default_chain(),
+    )
+
+
+def get_payment(db: Session, payment_id: int) -> Payment:
+    payment = repository.get_payment(db, payment_id)
+
+    if payment is None:
+        raise PaymentNotFoundError("Payment not found")
+
+    return payment
+
+
+def get_payment_events(db: Session, payment_id: int):
+    get_payment(db, payment_id)
+    return repository.get_events(db, payment_id)
+
+
+# --------------------------------------------------
+# Payment orchestration
+# --------------------------------------------------
+
+def _process(db, payment, wallet, gateway, chain) -> Payment:
+
+    ctx = FraudContext(
+        db=db,
+        wallet=wallet,
+        payment_id=payment.id,
+        amount=payment.total_amount,
+        now=datetime.now(UTC),
+    )
+
+    try:
+        chain.handle(ctx)
+
+    except PaymentRejectedError as exc:
+        return _reject(db, payment, exc.code, exc.message)
+
+    try:
+        hold = accounts_service.create_wallet_hold(
+            db,
+            payment.customer_id,
+            payment.total_amount,
+        )
+
+    except InsufficientFundsError as exc:
+        return _reject(db, payment, "INSUFFICIENT_FUNDS", str(exc))
+
+    except WalletBlockedError as exc:
+        return _reject(db, payment, "WALLET_BLOCKED", str(exc))
+
+    payment.hold_id = hold.id
+
+    _transition(db, payment, S.FUNDS_HELD, "Funds reserved")
+    db.commit()
+
+    return _send_to_biller(db, payment, gateway)
+
+
+def _send_to_biller(db, payment, gateway) -> Payment:
+
+    # Commit before calling the biller.
+    _transition(db, payment, S.SENT_TO_BILLER, "Sending to biller")
+    db.commit()
+
+    try:
+        result = gateway.send(
+            payment.external_reference,
+            payment.subscriber_number,
+            payment.bill_amount,
+        )
+
+    except BillerTimeoutError:
+        return _mark_unknown(db, payment, "Biller timeout")
+
+    return _apply_biller_result(db, payment, result)
+
+
+def _apply_biller_result(
+    db,
+    payment,
+    result: BillerResult,
+) -> Payment:
+
+    if result.status == BillerStatus.SUCCESS:
+        return _complete(db, payment)
+
+    if result.status == BillerStatus.FAILED:
+        return _fail(
+            db,
+            payment,
+            result.error_code,
+            result.message,
+        )
+
+    return _mark_unknown(db, payment, "Biller response pending")
+
+
+def _complete(db, payment) -> Payment:
+
+    accounts_service.capture_wallet_hold(db, payment.hold_id)
+
+    _transition(
+        db,
+        payment,
+        S.COMPLETED,
+        "Biller confirmed payment",
+    )
+
+    db.commit()
+    return payment
+
+
+def _fail(db, payment, error_code, message) -> Payment:
+
+    accounts_service.release_wallet_hold(db, payment.hold_id)
+
+    payment.error_code = error_code
+    payment.failure_reason = message
+
+    _transition(
+        db,
+        payment,
+        S.FAILED,
+        message or "Biller rejected payment",
+    )
+
+    db.commit()
+    return payment
+
+
+def _reject(db, payment, code: str, message: str) -> Payment:
+
+    payment.error_code = code
+    payment.failure_reason = message
+
+    _transition(db, payment, S.REJECTED, message)
+
+    db.commit()
+    return payment
+
+
+def _mark_unknown(db, payment, reason: str) -> Payment:
+
+    # Hold stays active because the biller outcome is uncertain.
+    _transition(db, payment, S.UNKNOWN, reason)
+
+    _schedule_next_retry(
+        payment,
+        datetime.now(UTC),
+    )
+
+    db.commit()
+    return payment
+
+
+# --------------------------------------------------
+# Retry mechanism
+# --------------------------------------------------
+
+def _schedule_next_retry(payment: Payment, now: datetime) -> None:
+
+    if payment.retry_count >= MAX_RETRIES:
+        payment.next_retry_at = None
+        return
+
+    delay = RETRY_BASE_SECONDS * (2 ** payment.retry_count)
+
+    payment.next_retry_at = now + timedelta(seconds=delay)
+
+
+def _retry_one(db, payment, gateway, now) -> Payment:
+
+    payment.retry_count += 1
+
+    try:
+        result = gateway.get_status(payment.external_reference)
+
+        if result.status == BillerStatus.NOT_FOUND:
+
+            _transition(
+                db,
+                payment,
+                S.SENT_TO_BILLER,
+                "Not found at biller, resending",
+            )
+
+            db.commit()
+
+            result = gateway.send(
+                payment.external_reference,
+                payment.subscriber_number,
+                payment.bill_amount,
+            )
+
+    except BillerTimeoutError:
+        result = None
+
+    if result is None or result.status == BillerStatus.PENDING:
+
+        if payment.status != S.UNKNOWN:
+            _transition(
+                db,
+                payment,
+                S.UNKNOWN,
+                "Biller timeout on resend",
+            )
+
+        _schedule_next_retry(payment, now)
+
+        db.commit()
+        return payment
+
+    return _apply_biller_result(db, payment, result)
+
+
+def retry_unknown_payments(
+    db: Session,
+    gateway: BillerGateway,
+    now: datetime | None = None,
+) -> list[Payment]:
+
+    now = _to_utc(now or datetime.now(UTC))
+
+    processed = []
+
+    due_payments = repository.get_due_unknown_payments(db, now)
+
+    for due in due_payments:
+
+        payment = repository.get_payment_for_update(db, due.id)
+
+        if (
+            payment is None
+            or payment.status != S.UNKNOWN
+            or payment.next_retry_at is None
+            or _to_utc(payment.next_retry_at) > now
+        ):
+            db.rollback()
+            continue
+
+        processed.append(
+            _retry_one(db, payment, gateway, now)
+        )
+
+    return processed
+
+
+# --------------------------------------------------
+# Reconciliation
+# --------------------------------------------------
+
+def reconcile_sent_payments(
+    db: Session,
+    gateway: BillerGateway,
+    now: datetime | None = None,
+) -> list[Payment]:
+
+    now = _to_utc(now or datetime.now(UTC))
+
+    cutoff = now - timedelta(
+        seconds=SENT_TO_BILLER_TIMEOUT_SECONDS
+    )
+
+    processed = []
+
+    candidates = repository.get_stale_sent_payments(
+        db,
+        cutoff,
+    )
+
+    for candidate in candidates:
+
+        payment = repository.get_payment_for_update(
+            db,
+            candidate.id,
+        )
+
+        if payment is None or payment.status != S.SENT_TO_BILLER:
+            db.rollback()
+            continue
+
+        events = repository.get_events(db, payment.id)
+
+        if not events:
+            db.rollback()
+            continue
+
+        latest_event = events[-1]
+
+        if (
+            latest_event.to_status != S.SENT_TO_BILLER
+            or _to_utc(latest_event.created_at) > cutoff
+        ):
+            db.rollback()
+            continue
+
+        try:
+            result = gateway.get_status(payment.external_reference)
+
+            if result.status == BillerStatus.NOT_FOUND:
+
+                result = gateway.send(
+                    payment.external_reference,
+                    payment.subscriber_number,
+                    payment.bill_amount,
+                )
+
+        except BillerTimeoutError:
+            result = None
+
+        if result is None or result.status == BillerStatus.PENDING:
+
+            _transition(
+                db,
+                payment,
+                S.UNKNOWN,
+                "Reconciliation could not confirm biller result",
+            )
+
+            _schedule_next_retry(payment, now)
+
+            db.commit()
+
+        else:
+            _apply_biller_result(db, payment, result)
+
+        processed.append(payment)
+
+    return processed
