@@ -6,6 +6,8 @@ from src.accounts.models import (
     LedgerEntry,
     LedgerEntryType,
     Wallet,
+    WalletStatus,
+    WalletTier,
 )
 
 
@@ -205,3 +207,62 @@ def test_failed_kyc_verification(client):
     )
 
     assert response.status_code == 400
+
+def test_blocked_wallet_cannot_upgrade(client, db_session):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+    wallet = db_session.query(Wallet).filter_by(
+        customer_id=customer_id
+    ).first()
+
+    wallet.status = WalletStatus.BLOCKED
+    db_session.commit()
+
+    response = client.post(
+        f"/accounts/{customer_id}/kyc",
+        json={
+            "full_name": "Test Customer",
+            "national_id": "29901011234567",
+        },
+    )
+
+    assert response.status_code == 403
+    db_session.refresh(wallet)
+    assert wallet.status == WalletStatus.BLOCKED
+
+
+def test_already_verified_wallet_cannot_upgrade(client, db_session):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+    wallet = db_session.query(Wallet).filter_by(
+        customer_id=customer_id
+    ).first()
+
+    wallet.tier = WalletTier.VERIFIED
+    db_session.commit()
+
+    response = client.post(
+        f"/accounts/{customer_id}/kyc",
+        json={
+            "full_name": "Test Customer",
+            "national_id": "29901011234567",
+        },
+    )
+
+    assert response.status_code == 409
