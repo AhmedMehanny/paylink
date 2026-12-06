@@ -3,6 +3,8 @@ from fastapi.testclient import TestClient
 
 from mock_billers import aquaco, electroco, topupnet
 
+
+@pytest.fixture(autouse=True)
 def reset_modes():
     yield
     for module in (electroco, aquaco, topupnet):

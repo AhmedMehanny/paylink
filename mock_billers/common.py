@@ -8,6 +8,7 @@ import asyncio
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+
 class Behavior:
     def __init__(self, delay: float = 0.0):
         self.mode = "ok"
