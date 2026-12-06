@@ -158,3 +158,50 @@ def test_wallet_balance_with_credits_debits_and_holds(client, db_session):
     assert response.status_code == 200
     assert response.json()["available_balance"] == "270.00"
     assert response.json()["held_balance"] == "80.00"
+
+def test_successful_kyc_upgrade(client):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+
+    response = client.post(
+        f"/accounts/{customer_id}/kyc",
+        json={
+            "full_name": "Test Customer",
+            "national_id": "29901011234567",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["tier"] == "Verified"
+    assert response.json()["daily_spending_limit"] == "30000.00"
+
+
+def test_failed_kyc_verification(client):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
+
+    customer_id = registration.json()["id"]
+
+    response = client.post(
+        f"/accounts/{customer_id}/kyc",
+        json={
+            "full_name": "Wrong Name",
+            "national_id": "29901011234567",
+        },
+    )
+
+    assert response.status_code == 400

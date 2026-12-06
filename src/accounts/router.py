@@ -6,17 +6,23 @@ from sqlalchemy.orm import Session
 from src.accounts.exceptions import (
     CustomerAlreadyExistsError,
     CustomerNotFoundError,
+    KYCVerificationError,
+    WalletAlreadyVerifiedError,
+    WalletBlockedError,
     WalletNotFoundError,
 )
 from src.accounts.schemas import (
     CustomerCreate,
     CustomerResponse,
+    KYCVerificationRequest,
+    KYCVerificationResponse,
     WalletBalanceResponse,
 )
 from src.accounts.service import (
     get_customer,
     get_wallet_balance,
     register_customer,
+    verify_customer_kyc,
 )
 from src.shared.database import get_db
 
@@ -28,10 +34,7 @@ router = APIRouter(prefix="/accounts", tags=["Accounts"])
     response_model=CustomerResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def register(
-    data: CustomerCreate,
-    db: Annotated[Session, Depends(get_db)],
-):
+def register(data: CustomerCreate, db: Annotated[Session, Depends(get_db)]):
     try:
         return register_customer(db, data)
     except CustomerAlreadyExistsError as exc:
@@ -40,8 +43,7 @@ def register(
 
 @router.get("/{customer_id}", response_model=CustomerResponse)
 def customer_details(
-    customer_id: int,
-    db: Annotated[Session, Depends(get_db)],
+    customer_id: int, db: Annotated[Session, Depends(get_db)]
 ):
     try:
         return get_customer(db, customer_id)
@@ -54,10 +56,32 @@ def customer_details(
     response_model=WalletBalanceResponse,
 )
 def wallet_balance(
-    customer_id: int,
-    db: Annotated[Session, Depends(get_db)],
+    customer_id: int, db: Annotated[Session, Depends(get_db)]
 ):
     try:
         return get_wallet_balance(db, customer_id)
     except WalletNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/{customer_id}/kyc",
+    response_model=KYCVerificationResponse,
+)
+def verify_kyc(
+    customer_id: int,
+    data: KYCVerificationRequest,
+    db: Annotated[Session, Depends(get_db)],
+):
+    try:
+        return verify_customer_kyc(db, customer_id, data)
+    except CustomerNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except WalletNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except KYCVerificationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except WalletBlockedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except WalletAlreadyVerifiedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

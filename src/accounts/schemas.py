@@ -36,3 +36,21 @@ class CustomerResponse(BaseModel):
 class WalletBalanceResponse(BaseModel):
     available_balance: Decimal
     held_balance: Decimal
+
+
+class KYCVerificationRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=150)
+    national_id: str
+
+    @field_validator("national_id")
+    @classmethod
+    def validate_national_id(cls, value: str):
+        if not re.fullmatch(r"\d{14}", value):
+            raise ValueError("National ID must contain 14 digits")
+        return value
+
+
+class KYCVerificationResponse(BaseModel):
+    message: str
+    tier: str
+    daily_spending_limit: Decimal

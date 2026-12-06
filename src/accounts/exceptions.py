@@ -8,3 +8,15 @@ class CustomerNotFoundError(Exception):
 
 class WalletNotFoundError(Exception):
     pass
+
+
+class KYCVerificationError(Exception):
+    pass
+
+
+class WalletBlockedError(Exception):
+    pass
+
+
+class WalletAlreadyVerifiedError(Exception):
+    pass
