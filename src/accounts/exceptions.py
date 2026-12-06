@@ -20,3 +20,10 @@ class WalletBlockedError(Exception):
 
 class WalletAlreadyVerifiedError(Exception):
     pass
+
+class AgentNotFoundError(Exception):
+    pass
+
+
+class InvalidTopUpError(Exception):
+    pass
