@@ -20,6 +20,7 @@ from src.accounts.schemas import (
     KYCVerificationResponse,
     TopUpRequest,
     TopUpResponse,
+    TransactionHistoryResponse,
     WalletBalanceResponse,
 )
 from src.accounts.service import (
@@ -30,6 +31,8 @@ from src.accounts.service import (
     verify_customer_kyc,
 )
 from src.shared.database import get_db
+
+from . import service
 
 router = APIRouter(prefix="/accounts", tags=["Accounts"])
 
@@ -168,3 +171,14 @@ def wallet_top_up(
             status_code=400,
             detail=str(exc),
         ) from exc
+
+
+@router.get(
+    "/{customer_id}/transactions",
+    response_model=list[TransactionHistoryResponse],
+)
+def get_transaction_history(
+    customer_id: int,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return service.get_customer_transaction_history(db, customer_id)

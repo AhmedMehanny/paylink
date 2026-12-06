@@ -84,7 +84,10 @@ def get_transaction_history(db: Session, wallet_id: int):
     return db.scalars(
         select(LedgerEntry)
         .where(LedgerEntry.wallet_id == wallet_id)
-        .order_by(LedgerEntry.created_at.desc())
+        .order_by(
+            LedgerEntry.created_at.desc(),
+            LedgerEntry.id.desc(),
+        )
     ).all()
 
 def get_agent(db: Session, agent_id: int):

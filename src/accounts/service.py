@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -140,3 +141,15 @@ def top_up_wallet(
     except Exception:
         db.rollback()
         raise
+
+
+def get_customer_transaction_history(db: Session, customer_id: int):
+    wallet = repository.get_wallet_by_customer_id(db, customer_id)
+
+    if wallet is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Wallet not found",
+        )
+
+    return repository.get_transaction_history(db, wallet.id)
