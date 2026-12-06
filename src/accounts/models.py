@@ -5,12 +5,14 @@ from enum import Enum
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
-    Enum as SQLAlchemyEnum,
     ForeignKey,
     Numeric,
     String,
     UniqueConstraint,
     func,
+)
+from sqlalchemy import (
+    Enum as SQLAlchemyEnum,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 

@@ -4,9 +4,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from src.accounts import models  # noqa: F401
 from src.main import app
 from src.shared.database import Base, get_db
-from src.accounts import models  # noqa: F401
 
 
 @pytest.fixture

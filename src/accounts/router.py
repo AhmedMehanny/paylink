@@ -1,3 +1,5 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -26,7 +28,10 @@ router = APIRouter(prefix="/accounts", tags=["Accounts"])
     response_model=CustomerResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def register(data: CustomerCreate, db: Session = Depends(get_db)):
+def register(
+    data: CustomerCreate,
+    db: Annotated[Session, Depends(get_db)],
+):
     try:
         return register_customer(db, data)
     except CustomerAlreadyExistsError as exc:
@@ -34,7 +39,10 @@ def register(data: CustomerCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/{customer_id}", response_model=CustomerResponse)
-def customer_details(customer_id: int, db: Session = Depends(get_db)):
+def customer_details(
+    customer_id: int,
+    db: Annotated[Session, Depends(get_db)],
+):
     try:
         return get_customer(db, customer_id)
     except CustomerNotFoundError as exc:
@@ -45,7 +53,10 @@ def customer_details(customer_id: int, db: Session = Depends(get_db)):
     "/{customer_id}/balance",
     response_model=WalletBalanceResponse,
 )
-def wallet_balance(customer_id: int, db: Session = Depends(get_db)):
+def wallet_balance(
+    customer_id: int,
+    db: Annotated[Session, Depends(get_db)],
+):
     try:
         return get_wallet_balance(db, customer_id)
     except WalletNotFoundError as exc:

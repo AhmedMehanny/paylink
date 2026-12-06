@@ -16,7 +16,7 @@ def to_decimal(value: str | int | Decimal) -> Decimal:
 
 def validate_positive_amount(amount: Decimal) -> Decimal:
     """Ensure that a monetary amount is greater than zero."""
-    if amount <= Decimal("0"):
+    if amount <= Decimal(0):
         raise ValueError("Amount must be greater than zero")
 
     return amount
