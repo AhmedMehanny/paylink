@@ -62,3 +62,17 @@ def test_topupnet_accepts_and_sends_duplicate_callback():
     assert response.json()["status"] == "accepted"
     assert len(topupnet.SENT) == 2
     assert topupnet.SENT[0] == {"reference": "t1", "status": "success"}
+
+
+
+def test_aquaco_status_paid_and_not_found():
+    client = TestClient(aquaco.app)
+    pay = soap("Pay", AccountNo="W-77", Ref="s1", Amount="100.00")
+    client.post("/soap", content=pay)
+
+    paid = client.post("/soap", content=soap("Status", Ref="s1"))
+    missing = client.post("/soap", content=soap("Status", Ref="nope"))
+
+    assert "<Result>PAID</Result>" in paid.text
+    assert "<Result>NOT_FOUND</Result>" in missing.text
+    
