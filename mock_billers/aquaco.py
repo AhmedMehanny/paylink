@@ -34,6 +34,9 @@ async def soap(req: Request):
     await beh.wait()
     root = ElementTree.fromstring(await req.body())
     action = root.findtext(".//Action")
+    if action == "Status":
+        result = "PAID" if root.findtext(".//Ref") in PAID else "NOT_FOUND"
+        return envelope(f"<StatusResponse><Result>{result}</Result></StatusResponse>")
     account = root.findtext(".//AccountNo")
     if account not in BILLS:
         return fault("A404", "account not found")
