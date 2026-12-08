@@ -11,7 +11,6 @@ from src.billers.gateway import (
     BillerTimeoutError,
 )
 
-
 DEFAULT_BASE_URL = "http://localhost:9003"
 DEFAULT_TIMEOUT_SECONDS = 5.0
 

@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 
 from mock_billers import aquaco, electroco, topupnet
 
-
 ELECTROCO_SECRET = "development-electroco-secret"
 
 
@@ -18,7 +17,7 @@ def electroco_v2_headers(method, path, payload):
     ).encode("utf-8")
 
     canonical = (
-        f"{method.upper()}\n{path}\n".encode("utf-8") + body
+        f"{method.upper()}\n{path}\n".encode() + body
     )
 
     signature = hmac.new(

@@ -8,7 +8,6 @@ import pytest
 from src.billers.gateway import BillerStatus, BillerTimeoutError
 from src.billers.topupnet import TopUpNetGateway
 
-
 CALLBACK_URL = "http://localhost:8000/payments/topupnet/callback"
 
 

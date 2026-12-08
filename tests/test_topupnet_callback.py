@@ -92,9 +92,9 @@ def test_duplicate_topupnet_callback_does_not_charge_twice(
 
 
 def test_topupnet_callback_unknown_reference(db):
-    from src.payments.exceptions import PaymentNotFoundError
-
     import pytest
+
+    from src.payments.exceptions import PaymentNotFoundError
 
     with pytest.raises(PaymentNotFoundError):
         service.process_topupnet_callback(
