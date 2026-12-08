@@ -24,6 +24,7 @@ from src.accounts.service import (
     create_wallet_hold,
     release_wallet_hold,
 )
+from src.payments.models import Payment, PaymentStatus
 
 
 def test_register_customer(client):
@@ -503,9 +504,6 @@ def test_get_transaction_history(client, db_session):
     db_session.add_all([first_entry, second_entry])
     db_session.commit()
 
-    db_session.refresh(first_entry)
-    db_session.refresh(second_entry)
-
     response = client.get(
         f"/accounts/{customer_id}/transactions"
     )
@@ -515,12 +513,92 @@ def test_get_transaction_history(client, db_session):
     transactions = response.json()
 
     assert len(transactions) == 2
+
+    # Newest transaction first
+    assert transactions[0]["amount"] == "25.50"
+    assert transactions[0]["entry_type"] == "Debit"
+    assert transactions[0]["transaction_type"] == "BillPayment"
+
+    assert transactions[1]["amount"] == "100.00"
+    assert transactions[1]["entry_type"] == "Credit"
+    assert transactions[1]["transaction_type"] == "TopUp"
+
+    # Top-up is not associated with a payment
+    assert transactions[1]["payment_status"] is None
+
+    # Amounts use two decimal places
+    for transaction in transactions:
+        assert len(transaction["amount"].split(".")[1]) == 2
     assert transactions[0]["amount"] == "25.50"
     assert transactions[0]["entry_type"] == "Debit"
     assert transactions[1]["amount"] == "100.00"
     assert transactions[1]["entry_type"] == "Credit"
 
+def test_transaction_history_includes_payment_status(
+    client,
+    db_session,
+):
+    registration = client.post(
+        "/accounts/register",
+        json={
+            "full_name": "Test Customer",
+            "mobile_number": "01012345678",
+            "national_id": "29901011234567",
+        },
+    )
 
+    customer_id = registration.json()["id"]
+
+    wallet = db_session.query(Wallet).filter_by(
+        customer_id=customer_id
+    ).first()
+
+    hold = Hold(
+        wallet_id=wallet.id,
+        amount=Decimal("25.50"),
+        status=HoldStatus.CAPTURED,
+    )
+
+    db_session.add(hold)
+    db_session.flush()
+
+    payment = Payment(
+        customer_id=customer_id,
+        wallet_id=wallet.id,
+        hold_id=hold.id,
+        subscriber_number="01012345678",
+        bill_amount=Decimal("25.50"),
+        fee_amount=Decimal("0.00"),
+        total_amount=Decimal("25.50"),
+        status=PaymentStatus.COMPLETED,
+        external_reference="test-payment-reference",
+    )
+
+    db_session.add(payment)
+    db_session.flush()
+
+    ledger_entry = LedgerEntry(
+        wallet_id=wallet.id,
+        hold_id=hold.id,
+        entry_type=LedgerEntryType.DEBIT,
+        amount=Decimal("25.50"),
+    )
+
+    db_session.add(ledger_entry)
+    db_session.commit()
+
+    response = client.get(
+        f"/accounts/{customer_id}/transactions"
+    )
+
+    assert response.status_code == 200
+
+    transactions = response.json()
+
+    assert len(transactions) == 1
+    assert transactions[0]["transaction_type"] == "BillPayment"
+    assert transactions[0]["payment_status"] == PaymentStatus.COMPLETED.value
+    
 def test_get_empty_transaction_history(client):
     registration = client.post(
         "/accounts/register",
@@ -844,3 +922,159 @@ def test_capture_nonexistent_hold_fails(db_session):
 def test_release_nonexistent_hold_fails(db_session):
     with pytest.raises(HoldNotFoundError):
         release_wallet_hold(db_session, 99999)
+
+
+def test_create_wallet_hold_without_commit(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+
+    db_session.flush()
+
+    wallet = repository.get_wallet_by_customer_id(
+        db_session,
+        customer.id,
+    )
+
+    repository.create_ledger_entry(
+        db_session,
+        wallet.id,
+        Decimal("100.00"),
+    )
+    db_session.commit()
+
+    wallet_id = wallet.id
+
+    hold = create_wallet_hold(
+        db_session,
+        customer.id,
+        Decimal("80.00"),
+        commit=False,
+    )
+
+    assert hold.status == HoldStatus.ACTIVE
+
+    db_session.rollback()
+
+    assert db_session.query(Hold).filter_by(
+        wallet_id=wallet_id
+    ).count() == 0
+
+    balances = repository.get_wallet_balances(
+        db_session,
+        wallet_id,
+    )
+
+    assert balances["available_balance"] == Decimal("100.00")
+    assert balances["held_balance"] == Decimal("0.00")
+
+def test_capture_wallet_hold_without_commit(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+
+    db_session.flush()
+
+    wallet = repository.get_wallet_by_customer_id(
+        db_session,
+        customer.id,
+    )
+
+    repository.create_ledger_entry(
+        db_session,
+        wallet.id,
+        Decimal("100.00"),
+    )
+    db_session.commit()
+
+    wallet_id = wallet.id
+
+    hold = create_wallet_hold(
+        db_session,
+        customer.id,
+        Decimal("80.00"),
+    )
+
+    hold_id = hold.id
+
+    captured_hold = capture_wallet_hold(
+        db_session,
+        hold_id,
+        commit=False,
+    )
+
+    assert captured_hold.status == HoldStatus.CAPTURED
+
+    db_session.rollback()
+
+    hold = repository.get_hold(db_session, hold_id)
+
+    assert hold.status == HoldStatus.ACTIVE
+
+    debit_count = db_session.query(LedgerEntry).filter_by(
+        wallet_id=wallet_id,
+        entry_type=LedgerEntryType.DEBIT,
+    ).count()
+
+    assert debit_count == 0
+
+
+def test_release_wallet_hold_without_commit(db_session):
+    customer = repository.create_customer(
+        db_session,
+        full_name="Test Customer",
+        mobile_number="01012345678",
+        national_id="12345678901234",
+    )
+
+    db_session.flush()
+
+    wallet = repository.get_wallet_by_customer_id(
+        db_session,
+        customer.id,
+    )
+
+    repository.create_ledger_entry(
+        db_session,
+        wallet.id,
+        Decimal("100.00"),
+    )
+    db_session.commit()
+
+    wallet_id = wallet.id
+
+    hold = create_wallet_hold(
+        db_session,
+        customer.id,
+        Decimal("80.00"),
+    )
+
+    hold_id = hold.id
+
+    released_hold = release_wallet_hold(
+        db_session,
+        hold_id,
+        commit=False,
+    )
+
+    assert released_hold.status == HoldStatus.RELEASED
+
+    db_session.rollback()
+
+    hold = repository.get_hold(db_session, hold_id)
+
+    assert hold.status == HoldStatus.ACTIVE
+
+    balances = repository.get_wallet_balances(
+        db_session,
+        wallet_id,
+    )
+
+    assert balances["available_balance"] == Decimal("20.00")
+    assert balances["held_balance"] == Decimal("80.00")

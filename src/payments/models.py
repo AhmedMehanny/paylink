@@ -186,6 +186,7 @@ class RejectedState(PaymentState):
 
 class FailedState(PaymentState):
     status = S.FAILED
+    allowed_next = frozenset({S.REFUNDED})
 
 
 class RefundedState(PaymentState):

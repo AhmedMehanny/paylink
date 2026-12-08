@@ -32,6 +32,7 @@ class WalletStatus(str, Enum):
 class LedgerEntryType(str, Enum):
     CREDIT = "Credit"
     DEBIT = "Debit"
+    RELEASE = "Release"
 
 
 class HoldStatus(str, Enum):
@@ -75,7 +76,8 @@ class Wallet(Base):
         SQLAlchemyEnum(WalletTier), default=WalletTier.BASIC, nullable=False
     )
     status: Mapped[WalletStatus] = mapped_column(
-        SQLAlchemyEnum(WalletStatus), default=WalletStatus.ACTIVE,
+        SQLAlchemyEnum(WalletStatus),
+        default=WalletStatus.ACTIVE,
         nullable=False,
     )
 
@@ -94,15 +96,27 @@ class LedgerEntry(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
+
     wallet_id: Mapped[int] = mapped_column(
         ForeignKey("wallets.id"), nullable=False
     )
+
+    # Links payment-related ledger entries to their wallet hold.
+    # Top-up entries can leave this field NULL.
+    hold_id: Mapped[int | None] = mapped_column(
+        ForeignKey("holds.id"),
+        nullable=True,
+        index=True,
+    )
+
     entry_type: Mapped[LedgerEntryType] = mapped_column(
         SQLAlchemyEnum(LedgerEntryType), nullable=False
     )
+
     amount: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False
     )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -118,27 +132,34 @@ class Hold(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
+
     wallet_id: Mapped[int] = mapped_column(
         ForeignKey("wallets.id"), nullable=False
     )
+
     amount: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False
     )
+
     status: Mapped[HoldStatus] = mapped_column(
-        SQLAlchemyEnum(HoldStatus), default=HoldStatus.ACTIVE,
+        SQLAlchemyEnum(HoldStatus),
+        default=HoldStatus.ACTIVE,
         nullable=False,
     )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
     wallet: Mapped["Wallet"] = relationship(back_populates="holds")
 
+
 class Agent(Base):
     __tablename__ = "agents"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
+
     is_active: Mapped[bool] = mapped_column(
         default=True,
         nullable=False,

@@ -336,18 +336,25 @@ def _process(db, payment, wallet, gateway, chain) -> Payment:
             db,
             payment.customer_id,
             payment.total_amount,
+            commit=False,
         )
 
+        payment.hold_id = hold.id
+
+        _transition(db, payment, S.FUNDS_HELD, "Funds reserved")
+        db.commit()
+
     except InsufficientFundsError as exc:
+        db.rollback()
         return _reject(db, payment, "INSUFFICIENT_FUNDS", str(exc))
 
     except WalletBlockedError as exc:
+        db.rollback()
         return _reject(db, payment, "WALLET_BLOCKED", str(exc))
 
-    payment.hold_id = hold.id
-
-    _transition(db, payment, S.FUNDS_HELD, "Funds reserved")
-    db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
     return _send_to_biller(db, payment, gateway)
 
@@ -392,38 +399,59 @@ def _apply_biller_result(
 
 
 def _complete(db, payment) -> Payment:
+    try:
+        accounts_service.capture_wallet_hold(
+            db,
+            payment.hold_id,
+            commit=False,
+        )
 
-    accounts_service.capture_wallet_hold(db, payment.hold_id)
+        _transition(
+            db,
+            payment,
+            S.COMPLETED,
+            "Biller confirmed payment",
+        )
 
-    _transition(
-        db,
-        payment,
-        S.COMPLETED,
-        "Biller confirmed payment",
-    )
+        db.commit()
+        return payment
 
-    db.commit()
-    return payment
+    except Exception:
+        db.rollback()
+        raise
 
 
 def _fail(db, payment, error_code, message) -> Payment:
+    try:
+        accounts_service.release_wallet_hold(
+            db,
+            payment.hold_id,
+            commit=False,
+        )
 
-    accounts_service.release_wallet_hold(db, payment.hold_id)
+        payment.error_code = error_code
+        payment.failure_reason = message
 
-    payment.error_code = error_code
-    payment.failure_reason = message
+        _transition(
+            db,
+            payment,
+            S.FAILED,
+            message or "Biller rejected payment",
+)
 
-    _transition(
-        db,
-        payment,
-        S.FAILED,
-        message or "Biller rejected payment",
-    )
+        _transition(
+            db,
+            payment,
+            S.REFUNDED,
+            "Held funds released to wallet",
+)
 
-    db.commit()
-    return payment
+        db.commit()
+        return payment
 
-
+    except Exception:
+        db.rollback()
+        raise
 # --------------------------------------------------
 # TopUpNet asynchronous callback
 # --------------------------------------------------
