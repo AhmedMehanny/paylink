@@ -1,7 +1,37 @@
+
 import pytest
 from fastapi.testclient import TestClient
 
 from mock_billers import aquaco, electroco, topupnet
+import hashlib
+import hmac
+import json
+
+
+ELECTROCO_SECRET = "development-electroco-secret"
+
+
+def electroco_v2_headers(method, path, payload):
+    body = json.dumps(
+        payload,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+    canonical = (
+        f"{method.upper()}\n{path}\n".encode("utf-8") + body
+    )
+
+    signature = hmac.new(
+        ELECTROCO_SECRET.encode("utf-8"),
+        canonical,
+        hashlib.sha256,
+    ).hexdigest()
+
+    return body, {
+        "Content-Type": "application/json",
+        "X-API-Version": "2",
+        "X-ElectroCo-Signature": signature,
+    }
 
 
 @pytest.fixture(autouse=True)
@@ -15,17 +45,47 @@ def soap(action, **fields):
     inner = "".join(f"<{k}>{v}</{k}>" for k, v in fields.items())
     return f"<Envelope><Body><Action>{action}</Action>{inner}</Body></Envelope>"
 
+
 def test_electroco_pay_is_idempotent():
     client = TestClient(electroco.app)
-    payload = {"reference": "r1", "meter_number": "1001", "amount": "350.00"}
-    assert client.post("/payments", json=payload).json()["status"] == "PAID"
-    assert client.post("/payments", json=payload).json()["reference"] == "r1"
+    client.post("/control", json={"mode": "ok"})
+
+    payload = {
+        "transaction_reference": "r1",
+        "meter_id": "1001",
+        "amount_piasters": 35000,
+    }
+
+    body, headers = electroco_v2_headers("POST", "/payments", payload)
+
+    first = client.post("/payments", content=body, headers=headers)
+    second = client.post("/payments", content=body, headers=headers)
+
+    assert first.status_code == 200
+    assert first.json()["status"] == "PAID"
+    assert second.status_code == 200
+    assert second.json() == first.json()
+
 
 def test_electroco_refuse_mode():
     client = TestClient(electroco.app)
     client.post("/control", json={"mode": "refuse"})
-    payload = {"reference": "r2", "meter_number": "1001", "amount": "350.00"}
-    assert client.post("/payments", json=payload).status_code == 422
+
+    payload = {
+        "transaction_reference": "r2",
+        "meter_id": "1001",
+        "amount_piasters": 35000,
+    }
+
+    body, headers = electroco_v2_headers("POST", "/payments", payload)
+
+    response = client.post("/payments", content=body, headers=headers)
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "E100"
+
+    client.post("/control", json={"mode": "ok"})
+
 
 def test_aquaco_pay_ok():
     client = TestClient(aquaco.app)
