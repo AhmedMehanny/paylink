@@ -424,6 +424,54 @@ def _fail(db, payment, error_code, message) -> Payment:
     return payment
 
 
+# --------------------------------------------------
+# TopUpNet asynchronous callback
+# --------------------------------------------------
+
+def process_topupnet_callback(
+    db: Session,
+    external_reference: str,
+    status: str,
+) -> Payment:
+
+    payment = repository.get_payment_by_external_reference(
+        db,
+        external_reference,
+    )
+
+    if payment is None:
+        raise PaymentNotFoundError("Payment not found")
+
+    # Ignore duplicate callbacks after a final state.
+    if payment.status in (
+        S.COMPLETED,
+        S.FAILED,
+        S.REJECTED,
+        S.REFUNDED,
+    ):
+        return payment
+
+    # A callback is only valid after sending the payment to the biller.
+    if payment.status not in (S.SENT_TO_BILLER, S.UNKNOWN):
+        return payment
+
+    # Stop scheduled retries because the callback resolved the payment.
+    payment.next_retry_at = None
+
+    if status == "success":
+        return _complete(db, payment)
+
+    if status == "failed":
+        return _fail(
+            db,
+            payment,
+            "TOPUPNET_FAILED",
+            "TopUpNet reported that the top-up failed",
+        )
+
+    return payment
+
+
 def _reject(db, payment, code: str, message: str) -> Payment:
 
     payment.error_code = code

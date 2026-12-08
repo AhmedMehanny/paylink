@@ -1,9 +1,15 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.payments.models import PaymentStatus
+
+
+class TopUpNetCallback(BaseModel):
+    reference: str
+    status: Literal["success", "failed"]
 
 
 class PaymentCreate(BaseModel):

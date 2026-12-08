@@ -15,6 +15,7 @@ from src.payments.schemas import (
     PaymentCreate,
     PaymentEventResponse,
     PaymentResponse,
+    TopUpNetCallback,
 )
 from src.shared.database import get_db
 
@@ -51,6 +52,24 @@ def retry_unknown(
 ):
     return service.retry_unknown_payments(db, gateway)
 
+@router.post("/topupnet/callback")
+def topupnet_callback(
+    payload: TopUpNetCallback,
+    db: Annotated[Session, Depends(get_db)],
+):
+    try:
+        service.process_topupnet_callback(
+            db,
+            payload.reference,
+            payload.status,
+        )
+        return {"status": "received"}
+
+    except PaymentNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc),
+        ) from exc
 
 @router.get("/{payment_id}", response_model=PaymentResponse)
 def payment_details(payment_id: int, db: Annotated[Session, Depends(get_db)]):

@@ -63,6 +63,20 @@ def get_payment(db: Session, payment_id: int):
     return db.get(Payment, payment_id)
 
 
+
+def get_payment_by_external_reference(
+    db: Session,
+    external_reference: str,
+):
+    return db.scalar(
+        select(Payment)
+        .where(Payment.external_reference == external_reference)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+
 def get_payment_for_update(db: Session, payment_id: int):
     return db.scalar(
         select(Payment)
@@ -147,6 +161,7 @@ def get_due_unknown_payments(
     ).all()
 
 
+
 def get_stale_sent_payments(
     db: Session,
     cutoff: datetime,
@@ -170,3 +185,4 @@ def get_stale_sent_payments(
         .order_by(PaymentEvent.created_at)
         .limit(limit)
     ).all()
+
