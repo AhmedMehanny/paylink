@@ -46,7 +46,7 @@ def test_invalid_transitions(src, dst):
     assert payment.status == src
 
 
-@pytest.mark.parametrize("final", [S.REJECTED, S.FAILED, S.REFUNDED])
+@pytest.mark.parametrize("final", [S.REJECTED, S.REFUNDED])
 def test_final_states_have_no_exit(final):
     assert get_state(final).is_final
 

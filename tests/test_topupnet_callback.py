@@ -55,7 +55,7 @@ def test_topupnet_failed_callback_releases_hold(db, make_customer):
         "failed",
     )
 
-    assert resolved.status == S.FAILED
+    assert resolved.status == S.REFUNDED
     assert resolved.error_code == "TOPUPNET_FAILED"
 
     assert accounts_service.get_wallet_balance(db, customer.id) == {

@@ -94,6 +94,7 @@ def verify_customer_kyc(db: Session, customer_id: int, data):
         "daily_spending_limit": Decimal("30000.00"),
     }
 
+
 def top_up_wallet(
     db: Session,
     customer_id: int,
@@ -158,10 +159,12 @@ def get_customer_transaction_history(db: Session, customer_id: int):
 
     return repository.get_transaction_history(db, wallet.id)
 
+
 def create_wallet_hold(
     db: Session,
     customer_id: int,
     amount: Decimal,
+    commit: bool = True,
 ):
     if amount <= 0:
         raise InvalidHoldAmountError(
@@ -198,16 +201,23 @@ def create_wallet_hold(
             amount=amount,
         )
 
-        db.commit()
-        db.refresh(hold)
+        if commit:
+            db.commit()
+            db.refresh(hold)
 
         return hold
 
     except Exception:
-        db.rollback()
+        if commit:
+            db.rollback()
         raise
 
-def capture_wallet_hold(db: Session, hold_id: int):
+
+def capture_wallet_hold(
+    db: Session,
+    hold_id: int,
+    commit: bool = True,
+):
     try:
         hold = repository.get_hold(db, hold_id)
 
@@ -236,21 +246,29 @@ def capture_wallet_hold(db: Session, hold_id: int):
             db,
             wallet_id=wallet.id,
             amount=hold.amount,
+            hold_id=hold.id,
         )
 
         hold.status = HoldStatus.CAPTURED
 
-        db.commit()
-        db.refresh(hold)
-        db.refresh(debit)
+        if commit:
+            db.commit()
+            db.refresh(hold)
+            db.refresh(debit)
 
         return hold
 
     except Exception:
-        db.rollback()
+        if commit:
+            db.rollback()
         raise
 
-def release_wallet_hold(db: Session, hold_id: int):
+
+def release_wallet_hold(
+    db: Session,
+    hold_id: int,
+    commit: bool = True,
+):
     try:
         hold = repository.get_hold(db, hold_id)
 
@@ -277,11 +295,21 @@ def release_wallet_hold(db: Session, hold_id: int):
 
         hold.status = HoldStatus.RELEASED
 
-        db.commit()
-        db.refresh(hold)
+        release_entry = repository.create_release_ledger_entry(
+            db,
+            wallet_id=wallet.id,
+            amount=hold.amount,
+            hold_id=hold.id,
+        )
+
+        if commit:
+            db.commit()
+            db.refresh(hold)
+            db.refresh(release_entry)
 
         return hold
 
     except Exception:
-        db.rollback()
+        if commit:
+            db.rollback()
         raise

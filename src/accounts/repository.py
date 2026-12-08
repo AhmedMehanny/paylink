@@ -26,8 +26,12 @@ def get_customer_by_national_id(db: Session, national_id: str):
     )
 
 
-def create_customer(db: Session, full_name: str, mobile_number: str,
-                    national_id: str):
+def create_customer(
+    db: Session,
+    full_name: str,
+    mobile_number: str,
+    national_id: str,
+):
     customer = Customer(
         full_name=full_name,
         mobile_number=mobile_number,
@@ -81,14 +85,44 @@ def get_wallet_balances(db: Session, wallet_id: int):
 
 
 def get_transaction_history(db: Session, wallet_id: int):
-    return db.scalars(
-        select(LedgerEntry)
+    from src.payments.models import Payment
+
+    rows = db.execute(
+        select(LedgerEntry, Payment.status)
+        .outerjoin(Hold, LedgerEntry.hold_id == Hold.id)
+        .outerjoin(Payment, Payment.hold_id == Hold.id)
         .where(LedgerEntry.wallet_id == wallet_id)
         .order_by(
             LedgerEntry.created_at.desc(),
             LedgerEntry.id.desc(),
         )
     ).all()
+
+    result = []
+
+    for entry, payment_status in rows:
+        entry_type = entry.entry_type.value
+
+        if entry.entry_type == LedgerEntryType.CREDIT:
+            transaction_type = "TopUp"
+        elif entry.entry_type == LedgerEntryType.DEBIT:
+            transaction_type = "BillPayment"
+        else:
+            transaction_type = "PaymentRelease"
+
+        result.append({
+            "id": entry.id,
+            "entry_type": entry_type,
+            "transaction_type": transaction_type,
+            "amount": entry.amount,
+            "created_at": entry.created_at,
+            "payment_status": (
+                payment_status.value if payment_status else None
+            ),
+        })
+
+    return result
+
 
 def get_agent(db: Session, agent_id: int):
     return db.get(Agent, agent_id)
@@ -141,6 +175,7 @@ def get_hold_for_update(db: Session, hold_id: int):
         select(Hold)
         .where(Hold.id == hold_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
 
@@ -156,10 +191,31 @@ def create_debit_ledger_entry(
     db: Session,
     wallet_id: int,
     amount: Decimal,
+    hold_id: int | None = None,
 ):
     entry = LedgerEntry(
         wallet_id=wallet_id,
+        hold_id=hold_id,
         entry_type=LedgerEntryType.DEBIT,
+        amount=amount,
+    )
+
+    db.add(entry)
+    db.flush()
+
+    return entry
+
+
+def create_release_ledger_entry(
+    db: Session,
+    wallet_id: int,
+    amount: Decimal,
+    hold_id: int | None = None,
+):
+    entry = LedgerEntry(
+        wallet_id=wallet_id,
+        hold_id=hold_id,
+        entry_type=LedgerEntryType.RELEASE,
         amount=amount,
     )
 

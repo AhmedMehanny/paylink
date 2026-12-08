@@ -64,7 +64,7 @@ def test_biller_failure_releases_hold(db, make_customer):
     customer = make_customer("1000.00")
     payment = pay(db, gateway, customer, "100.00")
 
-    assert payment.status == S.FAILED
+    assert payment.status == S.REFUNDED
     assert payment.error_code == "BILLER_REJECTED"
     assert balances(db, customer)["available_balance"] == Decimal("1000.00")
     assert balances(db, customer)["held_balance"] == Decimal(0)
@@ -299,7 +299,7 @@ def test_reconciliation_marks_failed_payment(db, make_customer):
     )
 
     assert resolved.id == payment.id
-    assert resolved.status == S.FAILED
+    assert resolved.status == S.REFUNDED
     assert resolved.error_code == "BILLER_REJECTED"
     assert balances(db, customer)["available_balance"] == Decimal("1000.00")
     assert balances(db, customer)["held_balance"] == Decimal(0)

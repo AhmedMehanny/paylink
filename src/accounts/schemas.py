@@ -63,6 +63,7 @@ class KYCVerificationResponse(BaseModel):
     tier: str
     daily_spending_limit: Decimal
 
+
 class TopUpRequest(BaseModel):
     amount: Decimal = Field(
         gt=0,
@@ -95,7 +96,9 @@ class TopUpResponse(BaseModel):
 class TransactionHistoryResponse(BaseModel):
     id: int
     entry_type: str
+    transaction_type: str
     amount: Decimal
     created_at: datetime
+    payment_status: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
