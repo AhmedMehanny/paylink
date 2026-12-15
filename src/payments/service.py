@@ -24,6 +24,10 @@ from src.billers.gateway import (
     BillerStatus,
     BillerTimeoutError,
 )
+from src.notifications.service import (
+    DEFAULT_BILLER_NAME,
+    enqueue_payment_notifications,
+)
 from src.payments import repository
 from src.payments.exceptions import (
     IdempotencyConflictError,
@@ -413,6 +417,12 @@ def _complete(db, payment) -> Payment:
             "Biller confirmed payment",
         )
 
+        enqueue_payment_notifications(
+            db,
+            payment,
+            outcome=S.COMPLETED,
+            biller_name=DEFAULT_BILLER_NAME,
+        )
         db.commit()
         return payment
 
@@ -446,6 +456,12 @@ def _fail(db, payment, error_code, message) -> Payment:
             "Held funds released to wallet",
 )
 
+        enqueue_payment_notifications(
+            db,
+            payment,
+            outcome=S.FAILED,
+            biller_name=DEFAULT_BILLER_NAME,
+        )
         db.commit()
         return payment
 

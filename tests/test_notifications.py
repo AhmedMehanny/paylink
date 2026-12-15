@@ -71,7 +71,7 @@ def test_completed_payment_queues_sms_email_and_push_with_receipt_details(
         NotificationChannel.PUSH,
     }
     assert all(item.status == NotificationStatus.PENDING for item in notifications)
-    assert all("ElectroCo" in item.message for item in notifications)
+    assert all("Mock Biller" in item.message for item in notifications)
     assert all("350.00 EGP" in item.message for item in notifications)
     assert all(payment.external_reference in item.message for item in notifications)
 
