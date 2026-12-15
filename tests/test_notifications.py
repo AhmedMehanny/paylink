@@ -1,7 +1,12 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+from sqlalchemy import select
+
+from src.accounts import service as accounts_service
+from src.billers.gateway import FakeBillerGateway
 from src.notifications.models import (
+    Notification,
     NotificationChannel,
     NotificationStatus,
 )
@@ -9,9 +14,6 @@ from src.notifications.service import (
     enqueue_payment_notifications,
     process_due_notifications,
 )
-
-from src.accounts import service as accounts_service
-from src.billers.gateway import FakeBillerGateway
 from src.payments import service as payment_service
 from src.payments.models import PaymentStatus
 from src.payments.schemas import PaymentCreate
@@ -72,6 +74,36 @@ def test_completed_payment_queues_sms_email_and_push_with_receipt_details(
     assert all("ElectroCo" in item.message for item in notifications)
     assert all("350.00 EGP" in item.message for item in notifications)
     assert all(payment.external_reference in item.message for item in notifications)
+
+
+def test_completed_payment_automatically_queues_notifications(db, make_customer):
+    _customer, payment = create_payment(db, make_customer)
+
+    notifications = db.scalars(
+        select(Notification).where(Notification.payment_id == payment.id)
+    ).all()
+
+    assert payment.status == PaymentStatus.COMPLETED
+    assert {item.channel for item in notifications} == set(NotificationChannel)
+    assert all(item.outcome == PaymentStatus.COMPLETED.value for item in notifications)
+
+
+def test_failed_payment_automatically_queues_failure_notifications(
+    db, make_customer
+):
+    _customer, payment = create_payment(
+        db,
+        make_customer,
+        FakeBillerGateway(outcome="fail"),
+    )
+
+    notifications = db.scalars(
+        select(Notification).where(Notification.payment_id == payment.id)
+    ).all()
+
+    assert payment.status == PaymentStatus.REFUNDED
+    assert {item.channel for item in notifications} == set(NotificationChannel)
+    assert all(item.outcome == PaymentStatus.FAILED.value for item in notifications)
 
 
 def test_failed_payment_message_says_held_amount_was_released(
