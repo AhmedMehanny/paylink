@@ -25,7 +25,6 @@ from src.billers.gateway import (
     BillerTimeoutError,
 )
 from src.notifications.service import (
-    DEFAULT_BILLER_NAME,
     enqueue_payment_notifications,
 )
 from src.payments import repository
@@ -421,7 +420,6 @@ def _complete(db, payment) -> Payment:
             db,
             payment,
             outcome=S.COMPLETED,
-            biller_name=DEFAULT_BILLER_NAME,
         )
         db.commit()
         return payment
@@ -460,7 +458,6 @@ def _fail(db, payment, error_code, message) -> Payment:
             db,
             payment,
             outcome=S.FAILED,
-            biller_name=DEFAULT_BILLER_NAME,
         )
         db.commit()
         return payment
@@ -536,7 +533,6 @@ def _mark_unknown(db, payment, reason: str) -> Payment:
         db,
         payment,
         outcome=S.UNKNOWN,
-        biller_name=DEFAULT_BILLER_NAME,
     )
 
     _schedule_next_retry(
@@ -603,7 +599,6 @@ def _retry_one(db, payment, gateway, now) -> Payment:
                 db,
                 payment,
                 outcome=S.UNKNOWN,
-                biller_name=DEFAULT_BILLER_NAME,
             )
 
         _schedule_next_retry(payment, now)
@@ -725,7 +720,6 @@ def reconcile_sent_payments(
                 db,
                 payment,
                 outcome=S.UNKNOWN,
-                biller_name=DEFAULT_BILLER_NAME,
             )
 
             db.commit()

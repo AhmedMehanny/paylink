@@ -39,9 +39,9 @@ services:
     command: ["python", "-m", "src.notifications.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+      NOTIFICATION_ENABLED_CHANNELS: "sms,push"
       NOTIFICATION_RETRY_INTERVAL_SECONDS: "60"
       NOTIFICATION_WORKER_POLL_SECONDS: "5"
-      NOTIFICATION_MOCK_BILLER_NAME: "Mock Biller"
     depends_on:
       migrate:
         condition: service_completed_successfully

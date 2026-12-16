@@ -13,15 +13,15 @@ class MockNotificationSender:
         self.channel = channel
         self.fail = fail
 
-    def send(self, notification: Notification) -> None:
+    def send(self, notification: Notification, recipient: str) -> None:
         if self.fail:
             raise RuntimeError(f"Mock {self.channel.value} provider is unavailable")
 
         logger.info(
-            "Mock %s delivered notification %s for customer %s: %s",
+            "Mock %s delivered notification %s to %s: %s",
             self.channel.value,
             notification.id,
-            notification.customer_id,
+            recipient,
             notification.message,
         )
 

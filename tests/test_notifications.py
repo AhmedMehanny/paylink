@@ -12,6 +12,7 @@ from src.notifications.models import (
     NotificationStatus,
 )
 from src.notifications.service import (
+    _payment_message,
     enqueue_payment_notifications,
     process_due_notifications,
 )
@@ -76,6 +77,7 @@ def test_completed_payment_queues_sms_and_push_with_receipt_details(
     }
     assert all(item.status == NotificationStatus.PENDING for item in notifications)
     assert all("Mock Biller" not in item.message for item in notifications)
+    assert all("your bill payment" in item.message.lower() for item in notifications)
     assert all("350.00 EGP" in item.message for item in notifications)
     assert all(payment.external_reference in item.message for item in notifications)
 
@@ -169,8 +171,8 @@ def test_unknown_payment_notifies_once_after_reentering_unknown(
 
     assert {
         channel: sum(item.channel == channel for item in notifications)
-        for channel in NotificationChannel
-    } == {channel: 1 for channel in NotificationChannel}
+        for channel in (NotificationChannel.SMS, NotificationChannel.PUSH)
+    } == {NotificationChannel.SMS: 1, NotificationChannel.PUSH: 1}
 
 def test_failed_payment_message_says_held_amount_was_released(
     db, make_customer, monkeypatch
@@ -316,11 +318,13 @@ def test_message_uses_neutral_biller_wording_and_optional_name(
     _customer, payment = create_payment(db, make_customer)
 
     neutral = enqueue(db, payment, PaymentStatus.COMPLETED, biller_name=None)
+    named = _payment_message(payment, PaymentStatus.COMPLETED, "ElectroCo")
 
     assert all("Mock Biller" not in item.message for item in neutral)
     assert all("your bill payment" in item.message.lower() for item in neutral)
     assert all("350.00 EGP" in item.message for item in neutral)
     assert all(payment.external_reference in item.message for item in neutral)
+    assert "ElectroCo" in named
 
 
 def test_sms_and_push_use_their_configured_recipients(
