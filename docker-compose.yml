@@ -72,6 +72,18 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  reconciliation-consumer:
+    build: .
+    command: ["python", "-m", "src.events.reconciliation_consumer"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+      BROKER_URL: amqp://guest:guest@rabbitmq:5672/%2F
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
   notification-worker:
     build: .
     command: ["python", "-m", "src.notifications.worker"]
