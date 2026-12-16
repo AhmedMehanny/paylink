@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -71,3 +71,54 @@ def test_failed_payment_listed_is_flagged_without_changing_money(db, make_custom
     assert items[0].result == ReconciliationResult.MATCHED
     assert items[0].review_status == ReviewStatus.OPEN
     assert "refunded" in items[0].discrepancy_reason.lower()
+
+
+def test_unknown_payment_listed_is_completed_and_hold_captured_once(
+    db, make_customer
+):
+    customer = make_customer("1000.00")
+    payment = payment_service.initiate_payment(
+        db,
+        PaymentCreate(
+            customer_id=customer.id,
+            subscriber_number="01099999999",
+            bill_amount=Decimal("350.00"),
+        ),
+        idempotency_key="reconciliation-unknown-listed-001",
+        gateway=FakeBillerGateway(
+            outcome="timeout", processed_on_timeout=False
+        ),
+    )
+    assert payment.status == PaymentStatus.UNKNOWN
+    hold = db.get(Hold, payment.hold_id)
+    assert hold.status == HoldStatus.ACTIVE
+    now = datetime.now(UTC)
+
+    items = process_settlement(
+        db,
+        biller="ElectroCo",
+        settlement_date=now.date(),
+        cutoff=now + timedelta(days=1),
+        is_complete=True,
+        rows=[
+            {
+                "external_reference": payment.external_reference,
+                "amount": "350.00",
+                "transaction_date": now,
+            }
+        ],
+    )
+
+    db.refresh(payment)
+    db.refresh(hold)
+    debit_entries = db.scalars(
+        select(LedgerEntry).where(
+            LedgerEntry.wallet_id == payment.wallet_id,
+            LedgerEntry.hold_id == hold.id,
+        )
+    ).all()
+
+    assert payment.status == PaymentStatus.COMPLETED
+    assert hold.status == HoldStatus.CAPTURED
+    assert len(debit_entries) == 1
+    assert items[0].result == ReconciliationResult.AUTO_COMPLETED
