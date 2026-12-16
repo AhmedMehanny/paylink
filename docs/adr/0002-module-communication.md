@@ -43,7 +43,10 @@ and cross-module access are:
   repository functions. It directly reads/locks wallets and calls account
   hold, capture, and release operations. It calls the biller gateway and
   notification service. This direct access to Accounts persistence is known
-  coupling debt.
+  coupling debt. Payments router also imports Accounts exception classes.
+  The router injects `FakeBillerGateway` by default; the ElectroCo, AquaCo,
+  and TopUpNet adapters exist but are not selected by the current payment API
+  flow.
 - Accounts repository imports the Payments `Payment` model inside transaction
   history lookup to show payment status. This reverse model dependency is
   known debt and makes Accounts history depend on the Payments schema.

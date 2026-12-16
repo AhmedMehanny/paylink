@@ -21,10 +21,12 @@ do not prove NFR-3 isolation. Its pending outage test stops ElectroCo, sends 50
 AquaCo, 50 TopUpNet, and 5 ElectroCo payments, then checks states and timings.
 
 Modifiability tactics include the `BillerGateway` interface and three adapters,
-module folders, fee-rule strategies, and an outbox. However, Payments does not
-use Fees `FeeCalculator`; its `calculate_fee` placeholder returns zero. Adding
-a biller is not validated against NFR-4's ElectroCo v2 change test. Direct
-cross-module model/repository access is known debt ([ADR 0002](adr/0002-module-communication.md)).
+module folders, fee-rule strategies, and an outbox. The payment API currently
+injects `FakeBillerGateway`; the three biller adapters are not wired into that
+flow. Payments also does not use Fees `FeeCalculator`; its `calculate_fee`
+placeholder returns zero. Adding a biller is not validated against NFR-4's
+ElectroCo v2 change test. Direct cross-module model/repository access is known
+debt ([ADR 0002](adr/0002-module-communication.md)).
 
 | NFR | Target | How we will measure | Status today |
 | --- | --- | --- | --- |
