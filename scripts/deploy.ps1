@@ -7,6 +7,13 @@ $shaFile = Join-Path $stateDirectory "last-good-sha"
 
 try {
     New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
+    $workingTreeStatus = Invoke-Git -WorkingDirectory $repositoryRoot -Arguments @(
+        "status", "--porcelain"
+    )
+    if (-not [string]::IsNullOrWhiteSpace($workingTreeStatus)) {
+        throw "deployment requires a clean Git working tree"
+    }
+
     Invoke-Compose -WorkingDirectory $repositoryRoot -Arguments @("up", "-d", "--build")
 
     $deadline = (Get-Date).AddSeconds(90)
