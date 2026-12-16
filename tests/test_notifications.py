@@ -105,6 +105,55 @@ def test_failed_payment_automatically_queues_failure_notifications(
     assert {item.channel for item in notifications} == set(NotificationChannel)
     assert all(item.outcome == PaymentStatus.FAILED.value for item in notifications)
 
+def test_unknown_payment_notifies_once_after_reentering_unknown(
+    db, make_customer
+):
+    gateway = FakeBillerGateway(
+        outcome="timeout",
+        processed_on_timeout=False,
+    )
+    _customer, payment = create_payment(db, make_customer, gateway)
+
+    assert payment.status == PaymentStatus.UNKNOWN
+
+    notifications = db.scalars(
+        select(Notification).where(
+            Notification.payment_id == payment.id,
+            Notification.outcome == PaymentStatus.UNKNOWN.value,
+        )
+    ).all()
+
+    assert {item.channel for item in notifications} == set(NotificationChannel)
+    assert all("being processed" in item.message.lower() for item in notifications)
+    assert all("remains held" in item.message.lower() for item in notifications)
+    assert all("350.00 EGP" in item.message for item in notifications)
+    assert all(payment.external_reference in item.message for item in notifications)
+
+    payment_service.retry_unknown_payments(
+        db,
+        gateway,
+        now=datetime.now(UTC) + timedelta(days=1),
+    )
+
+    assert payment.status == PaymentStatus.UNKNOWN
+    assert [event.to_status for event in payment.events].count(
+        PaymentStatus.UNKNOWN
+    ) == 2
+    assert PaymentStatus.SENT_TO_BILLER in [
+        event.to_status for event in payment.events
+    ]
+
+    notifications = db.scalars(
+        select(Notification).where(
+            Notification.payment_id == payment.id,
+            Notification.outcome == PaymentStatus.UNKNOWN.value,
+        )
+    ).all()
+
+    assert {
+        channel: sum(item.channel == channel for item in notifications)
+        for channel in NotificationChannel
+    } == {channel: 1 for channel in NotificationChannel}
 
 def test_failed_payment_message_says_held_amount_was_released(
     db, make_customer
