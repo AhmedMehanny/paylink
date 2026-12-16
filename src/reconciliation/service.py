@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from src.payments import service as payment_service
 from src.payments.models import Payment, PaymentStatus
 from src.reconciliation import repository
 from src.reconciliation.exceptions import (
@@ -43,23 +44,33 @@ def match_settlement_records(
             )
             continue
 
-        reason = None
-        if payment.status in (PaymentStatus.FAILED, PaymentStatus.REFUNDED):
-            reason = (
-                f"Payment is {payment.status.value} but appears in the "
-                "settlement file; support review is required"
+        if _as_utc(payment.created_at) > _as_utc(cutoff):
+            decisions.append(
+                ReconciliationDecision(
+                    payment_id=payment.id,
+                    external_reference=record.external_reference,
+                    result=ReconciliationResult.MATCHED,
+                )
             )
-        elif Decimal(payment.bill_amount) != record.amount:
+            continue
+
+        reason = None
+        if Decimal(payment.bill_amount) != record.amount:
             reason = (
                 f"Amount mismatch: payment bill amount "
                 f"{payment.bill_amount:.2f}, file amount {record.amount:.2f}"
             )
-
-        result = (
-            ReconciliationResult.AMOUNT_MISMATCH
-            if reason and reason.startswith("Amount mismatch:")
-            else ReconciliationResult.MATCHED
-        )
+            result = ReconciliationResult.AMOUNT_MISMATCH
+        elif payment.status in (PaymentStatus.FAILED, PaymentStatus.REFUNDED):
+            reason = (
+                f"Payment is {payment.status.value} but appears in the "
+                "settlement file; support review is required"
+            )
+            result = ReconciliationResult.MATCHED
+        elif payment.status == PaymentStatus.UNKNOWN:
+            result = ReconciliationResult.AUTO_COMPLETED
+        else:
+            result = ReconciliationResult.MATCHED
         decisions.append(
             ReconciliationDecision(
                 payment_id=payment.id,
@@ -122,6 +133,11 @@ def process_settlement(
             )
             for decision in decisions
         ]
+        for decision in decisions:
+            if decision.result == ReconciliationResult.AUTO_COMPLETED:
+                payment_service.resolve_unknown_as_completed(
+                    db, decision.payment_id
+                )
         db.commit()
         return items
     except IntegrityError as exc:
