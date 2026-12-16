@@ -47,32 +47,31 @@ def match_settlement_records(
             continue
 
         if _as_utc(payment.created_at) > _as_utc(cutoff):
-            decisions.append(
-                ReconciliationDecision(
-                    payment_id=payment.id,
-                    external_reference=record.external_reference,
-                    result=ReconciliationResult.MATCHED,
-                )
-            )
             continue
 
         reason = None
-        if Decimal(payment.bill_amount) != record.amount:
+        if payment.status in (PaymentStatus.FAILED, PaymentStatus.REFUNDED):
+            reason = (
+                f"PayLink status is {payment.status.value}; PayLink amount "
+                f"{payment.bill_amount:.2f}; file amount {record.amount:.2f}"
+            )
+            result = ReconciliationResult.STATUS_MISMATCH
+        elif Decimal(payment.bill_amount) != record.amount:
             reason = (
                 f"Amount mismatch: payment bill amount "
                 f"{payment.bill_amount:.2f}, file amount {record.amount:.2f}"
             )
             result = ReconciliationResult.AMOUNT_MISMATCH
-        elif payment.status in (PaymentStatus.FAILED, PaymentStatus.REFUNDED):
-            reason = (
-                f"Payment is {payment.status.value} but appears in the "
-                "settlement file; support review is required"
-            )
-            result = ReconciliationResult.MATCHED
         elif payment.status == PaymentStatus.UNKNOWN:
             result = ReconciliationResult.AUTO_COMPLETED
-        else:
+        elif payment.status == PaymentStatus.COMPLETED:
             result = ReconciliationResult.MATCHED
+        else:
+            reason = (
+                f"PayLink status is {payment.status.value}; PayLink amount "
+                f"{payment.bill_amount:.2f}; file amount {record.amount:.2f}"
+            )
+            result = ReconciliationResult.STATUS_MISMATCH
         decisions.append(
             ReconciliationDecision(
                 payment_id=payment.id,

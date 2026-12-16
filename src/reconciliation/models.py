@@ -20,6 +20,7 @@ from src.shared.database import Base
 
 class ReconciliationResult(str, Enum):
     MATCHED = "MATCHED"
+    STATUS_MISMATCH = "STATUS_MISMATCH"
     MISSING = "MISSING"
     AMOUNT_MISMATCH = "AMOUNT_MISMATCH"
     UNMATCHED = "UNMATCHED"
