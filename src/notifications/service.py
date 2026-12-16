@@ -41,8 +41,15 @@ def enqueue_payment_notifications(
     biller_name: str,
 ) -> list[Notification]:
     """Persist one pending notification per independent delivery channel."""
-    if outcome not in (PaymentStatus.COMPLETED, PaymentStatus.FAILED):
-        raise ValueError("Notifications can only be queued for completed or failed payments")
+    if outcome not in (
+        PaymentStatus.COMPLETED,
+        PaymentStatus.FAILED,
+        PaymentStatus.UNKNOWN,
+):
+        raise ValueError(
+            "Notifications can only be queued for completed, failed, "
+            "or unknown payments"
+    )
 
     existing = db.scalars(
         select(Notification).where(
@@ -158,6 +165,11 @@ def _payment_message(
 ) -> str:
     reference = payment.external_reference
     amount = f"{payment.total_amount:.2f} EGP"
+    if outcome == PaymentStatus.UNKNOWN:
+        return (
+            f"Your {biller_name} payment of {amount} is being processed. "
+            f"The amount remains held. Reference: {reference}."
+        )
     if outcome == PaymentStatus.COMPLETED:
         return (
             f"Your {biller_name} payment of {amount} is complete. "
