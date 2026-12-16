@@ -30,6 +30,20 @@ def _create_unknown_payment(db, make_customer, key):
     return payment
 
 
+def _create_completed_payment(db, make_customer, key):
+    customer = make_customer("1000.00")
+    return payment_service.initiate_payment(
+        db,
+        PaymentCreate(
+            customer_id=customer.id,
+            subscriber_number="01099999999",
+            bill_amount=Decimal("350.00"),
+        ),
+        idempotency_key=key,
+        gateway=FakeBillerGateway(),
+    )
+
+
 @pytest.mark.parametrize("file_amount", ("350.00", "425.00"))
 def test_failed_payment_listed_is_flagged_without_changing_money(
     db, make_customer, file_amount
@@ -215,3 +229,125 @@ def test_incomplete_file_and_after_cutoff_payment_do_not_change_unknown(
     assert after_hold.status == HoldStatus.ACTIVE
     assert incomplete_items == []
     assert after_cutoff_items == []
+
+
+def test_completed_payment_missing_from_file_is_flagged_only(
+    db, make_customer
+):
+    payment = _create_completed_payment(
+        db, make_customer, "reconciliation-completed-missing-001"
+    )
+    hold = db.get(Hold, payment.hold_id)
+    ledger_before = db.scalars(
+        select(LedgerEntry)
+        .where(LedgerEntry.wallet_id == payment.wallet_id)
+        .order_by(LedgerEntry.id)
+    ).all()
+    ledger_snapshot = [
+        (entry.id, entry.entry_type, entry.amount, entry.hold_id)
+        for entry in ledger_before
+    ]
+    cutoff = datetime.now(UTC) + timedelta(days=1)
+
+    items = process_settlement(
+        db,
+        biller="ElectroCo",
+        settlement_date=cutoff.date(),
+        cutoff=cutoff,
+        is_complete=True,
+        rows=[],
+    )
+
+    db.refresh(payment)
+    db.refresh(hold)
+    ledger_after = db.scalars(
+        select(LedgerEntry)
+        .where(LedgerEntry.wallet_id == payment.wallet_id)
+        .order_by(LedgerEntry.id)
+    ).all()
+
+    assert payment.status == PaymentStatus.COMPLETED
+    assert hold.status == HoldStatus.CAPTURED
+    assert [
+        (entry.id, entry.entry_type, entry.amount, entry.hold_id)
+        for entry in ledger_after
+    ] == ledger_snapshot
+    assert len(items) == 1
+    assert items[0].result == ReconciliationResult.MISSING
+    assert items[0].review_status == ReviewStatus.OPEN
+
+
+def test_completed_payment_amount_difference_is_flagged_only(
+    db, make_customer
+):
+    payment = _create_completed_payment(
+        db, make_customer, "reconciliation-amount-mismatch-001"
+    )
+    hold = db.get(Hold, payment.hold_id)
+    ledger_before = db.scalars(
+        select(LedgerEntry)
+        .where(LedgerEntry.wallet_id == payment.wallet_id)
+        .order_by(LedgerEntry.id)
+    ).all()
+    ledger_snapshot = [
+        (entry.id, entry.entry_type, entry.amount, entry.hold_id)
+        for entry in ledger_before
+    ]
+    now = datetime.now(UTC)
+
+    items = process_settlement(
+        db,
+        biller="ElectroCo",
+        settlement_date=now.date(),
+        cutoff=now + timedelta(days=1),
+        is_complete=True,
+        rows=[
+            {
+                "external_reference": payment.external_reference,
+                "amount": "425.00",
+                "transaction_date": now,
+            }
+        ],
+    )
+
+    db.refresh(payment)
+    db.refresh(hold)
+    ledger_after = db.scalars(
+        select(LedgerEntry)
+        .where(LedgerEntry.wallet_id == payment.wallet_id)
+        .order_by(LedgerEntry.id)
+    ).all()
+
+    assert payment.status == PaymentStatus.COMPLETED
+    assert hold.status == HoldStatus.CAPTURED
+    assert [
+        (entry.id, entry.entry_type, entry.amount, entry.hold_id)
+        for entry in ledger_after
+    ] == ledger_snapshot
+    assert items[0].result == ReconciliationResult.AMOUNT_MISMATCH
+    assert items[0].review_status == ReviewStatus.OPEN
+    assert "350.00" in items[0].discrepancy_reason
+    assert "425.00" in items[0].discrepancy_reason
+
+
+def test_unknown_external_reference_is_flagged_unmatched(db):
+    now = datetime.now(UTC)
+    items = process_settlement(
+        db,
+        biller="ElectroCo",
+        settlement_date=now.date(),
+        cutoff=now + timedelta(days=1),
+        is_complete=True,
+        rows=[
+            {
+                "external_reference": "not-in-paylink",
+                "amount": "350.00",
+                "transaction_date": now,
+            }
+        ],
+    )
+
+    assert len(items) == 1
+    assert items[0].payment_id is None
+    assert items[0].result == ReconciliationResult.UNMATCHED
+    assert items[0].review_status == ReviewStatus.OPEN
