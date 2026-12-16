@@ -2,11 +2,15 @@
 
 Bill-payment and wallet backend (electricity, water, mobile, internet) - Year Work Project.
 
-## Run (after Phase 1 setup is complete)
+## Run
 ```bash
-git clone <repo-url> && cd paylink
-docker compose up
+git clone <repo-url>
+cd paylink && docker compose up --build
 ```
+
+- API docs: <http://localhost:8000/docs>
+- Health check: <http://localhost:8000/health>
+- RabbitMQ management UI: <http://localhost:15672> (local development credentials: `guest` / `guest`)
 
 ## Team
 | Member | Phase 1 role |
@@ -16,7 +20,8 @@ docker compose up
 | TBD | Architecture Lead |
 
 ## Tech stack
-TBD (declared in Phase 1, fixed afterwards)
+Python 3.13, FastAPI, SQLAlchemy and Alembic, PostgreSQL 16, RabbitMQ,
+pytest, Ruff, Docker Compose, and GitHub Actions.
 
 ## Git workflow
 1. Every task is a GitHub Issue.
@@ -26,8 +31,16 @@ TBD (declared in Phase 1, fixed afterwards)
 5. Merge into `main`. No direct pushes to `main`.
 
 ## Structure
-- `docs/` requirements, design (PlantUML/Mermaid sources), ADRs, prompt log
-- `src/` one folder per module: accounts, billers, payments, fees, notifications
+- `src/accounts/`, `src/billers/`, `src/fees/`, `src/payments/`, `src/notifications/`, `src/reconciliation/`, `src/events/`, `src/shared/`
+- `mock_billers/` local biller mock services
 - `tests/` unit and integration tests
 - `migrations/` database schema migrations
-- `mock-billers/` ElectroCo, AquaCo, TopUpNet mock servers
+- `scripts/` Windows deployment and rollback scripts
+- `docs/` requirements, design diagrams, ADRs, prompt log, and operational notes
+
+Architecture and operations docs: [ADRs](docs/adr/README.md),
+[architecture quality](docs/architecture-quality.md),
+[deployment comparison](docs/deployment-comparison.md),
+[deployment and rollback](docs/deployment.md), [events](docs/events.md),
+[notifications](docs/notifications.md), and
+[reconciliation](docs/reconciliation.md).
