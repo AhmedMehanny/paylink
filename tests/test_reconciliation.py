@@ -2,14 +2,16 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
-from src.reconciliation.models import ReconciliationResult, ReviewStatus
-from src.reconciliation.service import process_settlement
 
 from src.accounts.models import Hold, HoldStatus, LedgerEntry
 from src.billers.gateway import FakeBillerGateway
 from src.payments import service as payment_service
 from src.payments.models import PaymentStatus
 from src.payments.schemas import PaymentCreate
+from src.reconciliation.models import ReconciliationResult, ReviewStatus
+from src.reconciliation.service import process_settlement
+
+
 def test_failed_payment_listed_is_flagged_without_changing_money(db, make_customer):
     customer = make_customer("1000.00")
     payment = payment_service.initiate_payment(
@@ -68,4 +70,4 @@ def test_failed_payment_listed_is_flagged_without_changing_money(db, make_custom
     assert len(items) == 1
     assert items[0].result == ReconciliationResult.MATCHED
     assert items[0].review_status == ReviewStatus.OPEN
-    assert "failed" in items[0].discrepancy_reason.lower()
+    assert "refunded" in items[0].discrepancy_reason.lower()

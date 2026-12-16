@@ -1,0 +1,168 @@
+from collections.abc import Iterable
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from src.payments.models import Payment, PaymentStatus
+from src.reconciliation import repository
+from src.reconciliation.exceptions import (
+    InvalidSettlementError,
+    SettlementAlreadyExistsError,
+)
+from src.reconciliation.models import (
+    ReconciliationItem,
+    ReconciliationResult,
+    ReviewStatus,
+)
+from src.reconciliation.schemas import ReconciliationDecision, SettlementRecordInput
+
+
+def match_settlement_records(
+    payments: Iterable[Payment],
+    records: Iterable[SettlementRecordInput],
+    *,
+    cutoff: datetime,
+    is_complete: bool,
+) -> list[ReconciliationDecision]:
+    """Match settlement rows to payments without reading or changing a database."""
+    payments_by_reference = {
+        payment.external_reference: payment for payment in payments
+    }
+    decisions = []
+    for record in records:
+        payment = payments_by_reference.get(record.external_reference)
+        if payment is None:
+            decisions.append(
+                ReconciliationDecision(
+                    payment_id=None,
+                    external_reference=record.external_reference,
+                    result=ReconciliationResult.UNMATCHED,
+                )
+            )
+            continue
+
+        reason = None
+        if payment.status in (PaymentStatus.FAILED, PaymentStatus.REFUNDED):
+            reason = (
+                f"Payment is {payment.status.value} but appears in the "
+                "settlement file; support review is required"
+            )
+        elif Decimal(payment.bill_amount) != record.amount:
+            reason = (
+                f"Amount mismatch: payment bill amount "
+                f"{payment.bill_amount:.2f}, file amount {record.amount:.2f}"
+            )
+
+        result = (
+            ReconciliationResult.AMOUNT_MISMATCH
+            if reason and reason.startswith("Amount mismatch:")
+            else ReconciliationResult.MATCHED
+        )
+        decisions.append(
+            ReconciliationDecision(
+                payment_id=payment.id,
+                external_reference=record.external_reference,
+                result=result,
+                discrepancy_reason=reason,
+            )
+        )
+
+    return decisions
+
+
+def process_settlement(
+    db: Session,
+    *,
+    biller: str,
+    settlement_date: date,
+    cutoff: datetime,
+    is_complete: bool,
+    rows: Iterable[SettlementRecordInput | dict],
+) -> list[ReconciliationItem]:
+    normalized_rows = _validate_rows(rows)
+    if repository.get_settlement_file(db, biller, settlement_date):
+        raise SettlementAlreadyExistsError(
+            "A settlement file already exists for this biller and date"
+        )
+
+    try:
+        settlement_file = repository.create_settlement_file(
+            db,
+            biller=biller,
+            settlement_date=settlement_date,
+            cutoff=cutoff,
+            is_complete=is_complete,
+        )
+        for row in normalized_rows:
+            repository.create_settlement_record(
+                db,
+                settlement_file_id=settlement_file.id,
+                external_reference=row.external_reference,
+                amount=row.amount,
+                transaction_date=row.transaction_date,
+            )
+
+        decisions = match_settlement_records(
+            repository.get_payments(db),
+            normalized_rows,
+            cutoff=cutoff,
+            is_complete=is_complete,
+        )
+        items = [
+            repository.create_reconciliation_item(
+                db,
+                settlement_file_id=settlement_file.id,
+                payment_id=decision.payment_id,
+                external_reference=decision.external_reference,
+                result=decision.result,
+                discrepancy_reason=decision.discrepancy_reason,
+                review_status=ReviewStatus.OPEN,
+            )
+            for decision in decisions
+        ]
+        db.commit()
+        return items
+    except IntegrityError as exc:
+        db.rollback()
+        raise SettlementAlreadyExistsError(
+            "A settlement file already exists for this biller and date"
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _validate_rows(
+    rows: Iterable[SettlementRecordInput | dict],
+) -> list[SettlementRecordInput]:
+    try:
+        normalized = [
+            row
+            if isinstance(row, SettlementRecordInput)
+            else SettlementRecordInput.model_validate(row)
+            for row in rows
+        ]
+    except Exception as exc:
+        raise InvalidSettlementError("Settlement contains an invalid row") from exc
+
+    references = [row.external_reference for row in normalized]
+    if len(references) != len(set(references)):
+        raise InvalidSettlementError(
+            "Settlement contains duplicate external references"
+        )
+    for row in normalized:
+        if row.amount < 0:
+            raise InvalidSettlementError("Settlement amounts cannot be negative")
+        if row.transaction_date.tzinfo is None:
+            raise InvalidSettlementError(
+                "Settlement transaction dates must include a timezone offset"
+            )
+    return normalized
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
