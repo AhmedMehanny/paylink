@@ -12,6 +12,23 @@ from src.reconciliation.models import ReconciliationResult, ReviewStatus
 from src.reconciliation.service import process_settlement
 
 
+def _create_unknown_payment(db, make_customer, key):
+    customer = make_customer("1000.00")
+    payment = payment_service.initiate_payment(
+        db,
+        PaymentCreate(
+            customer_id=customer.id,
+            subscriber_number="01099999999",
+            bill_amount=Decimal("350.00"),
+        ),
+        idempotency_key=key,
+        gateway=FakeBillerGateway(
+            outcome="timeout", processed_on_timeout=False
+        ),
+    )
+    return payment
+
+
 def test_failed_payment_listed_is_flagged_without_changing_money(db, make_customer):
     customer = make_customer("1000.00")
     payment = payment_service.initiate_payment(
@@ -76,18 +93,8 @@ def test_failed_payment_listed_is_flagged_without_changing_money(db, make_custom
 def test_unknown_payment_listed_is_completed_and_hold_captured_once(
     db, make_customer
 ):
-    customer = make_customer("1000.00")
-    payment = payment_service.initiate_payment(
-        db,
-        PaymentCreate(
-            customer_id=customer.id,
-            subscriber_number="01099999999",
-            bill_amount=Decimal("350.00"),
-        ),
-        idempotency_key="reconciliation-unknown-listed-001",
-        gateway=FakeBillerGateway(
-            outcome="timeout", processed_on_timeout=False
-        ),
+    payment = _create_unknown_payment(
+        db, make_customer, "reconciliation-unknown-listed-001"
     )
     assert payment.status == PaymentStatus.UNKNOWN
     hold = db.get(Hold, payment.hold_id)
@@ -122,3 +129,83 @@ def test_unknown_payment_listed_is_completed_and_hold_captured_once(
     assert hold.status == HoldStatus.CAPTURED
     assert len(debit_entries) == 1
     assert items[0].result == ReconciliationResult.AUTO_COMPLETED
+
+
+def test_unknown_missing_from_complete_file_is_failed_then_refunded(
+    db, make_customer
+):
+    payment = _create_unknown_payment(
+        db, make_customer, "reconciliation-unknown-missing-001"
+    )
+    hold = db.get(Hold, payment.hold_id)
+    cutoff = datetime.now(UTC) + timedelta(days=1)
+
+    items = process_settlement(
+        db,
+        biller="ElectroCo",
+        settlement_date=cutoff.date(),
+        cutoff=cutoff,
+        is_complete=True,
+        rows=[],
+    )
+
+    db.refresh(payment)
+    db.refresh(hold)
+    release_entries = db.scalars(
+        select(LedgerEntry).where(
+            LedgerEntry.wallet_id == payment.wallet_id,
+            LedgerEntry.hold_id == hold.id,
+        )
+    ).all()
+    statuses = [event.to_status for event in payment.events]
+
+    assert payment.status == PaymentStatus.REFUNDED
+    assert hold.status == HoldStatus.RELEASED
+    assert len(release_entries) == 1
+    assert PaymentStatus.FAILED in statuses
+    assert statuses[-2:] == [PaymentStatus.FAILED, PaymentStatus.REFUNDED]
+    assert len(items) == 1
+    assert items[0].result == ReconciliationResult.AUTO_FAILED
+
+
+def test_incomplete_file_and_after_cutoff_payment_do_not_change_unknown(
+    db, make_customer
+):
+    before_cutoff_payment = _create_unknown_payment(
+        db, make_customer, "reconciliation-incomplete-001"
+    )
+    after_cutoff_payment = _create_unknown_payment(
+        db, make_customer, "reconciliation-after-cutoff-001"
+    )
+    before_hold = db.get(Hold, before_cutoff_payment.hold_id)
+    after_hold = db.get(Hold, after_cutoff_payment.hold_id)
+    cutoff = datetime.now(UTC) + timedelta(days=1)
+
+    incomplete_items = process_settlement(
+        db,
+        biller="AquaCo",
+        settlement_date=cutoff.date(),
+        cutoff=cutoff,
+        is_complete=False,
+        rows=[],
+    )
+    after_cutoff_items = process_settlement(
+        db,
+        biller="TopUpNet",
+        settlement_date=cutoff.date(),
+        cutoff=datetime.now(UTC) - timedelta(days=1),
+        is_complete=True,
+        rows=[],
+    )
+
+    db.refresh(before_cutoff_payment)
+    db.refresh(after_cutoff_payment)
+    db.refresh(before_hold)
+    db.refresh(after_hold)
+
+    assert before_cutoff_payment.status == PaymentStatus.UNKNOWN
+    assert after_cutoff_payment.status == PaymentStatus.UNKNOWN
+    assert before_hold.status == HoldStatus.ACTIVE
+    assert after_hold.status == HoldStatus.ACTIVE
+    assert incomplete_items == []
+    assert after_cutoff_items == []
