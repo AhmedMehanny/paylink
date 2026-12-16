@@ -68,7 +68,9 @@ function Invoke-LastGoodRollback {
         $null = Invoke-Git -WorkingDirectory $RepositoryRoot -Arguments @(
             "worktree", "add", "--detach", $worktreePath, $sha
         )
-        Invoke-Compose -WorkingDirectory $worktreePath -Arguments @("up", "-d", "--build")
+        $null = Invoke-Compose -WorkingDirectory $worktreePath -Arguments @(
+            "up", "-d", "--build"
+        )
         Write-Host "rollback deployed $sha"
         return $true
     }
