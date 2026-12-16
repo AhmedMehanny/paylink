@@ -32,7 +32,9 @@ def match_settlement_records(
         payment.external_reference: payment for payment in payments
     }
     decisions = []
+    seen_references = set()
     for record in records:
+        seen_references.add(record.external_reference)
         payment = payments_by_reference.get(record.external_reference)
         if payment is None:
             decisions.append(
@@ -79,6 +81,25 @@ def match_settlement_records(
                 discrepancy_reason=reason,
             )
         )
+
+    if is_complete:
+        for payment in payments_by_reference.values():
+            if (
+                payment.external_reference not in seen_references
+                and payment.status == PaymentStatus.UNKNOWN
+                and _as_utc(payment.created_at) <= _as_utc(cutoff)
+            ):
+                decisions.append(
+                    ReconciliationDecision(
+                        payment_id=payment.id,
+                        external_reference=payment.external_reference,
+                        result=ReconciliationResult.AUTO_FAILED,
+                        discrepancy_reason=(
+                            "Unknown payment is absent from a complete "
+                            "settlement file"
+                        ),
+                    )
+                )
 
     return decisions
 
@@ -137,6 +158,12 @@ def process_settlement(
             if decision.result == ReconciliationResult.AUTO_COMPLETED:
                 payment_service.resolve_unknown_as_completed(
                     db, decision.payment_id
+                )
+            elif decision.result == ReconciliationResult.AUTO_FAILED:
+                payment_service.resolve_unknown_as_failed(
+                    db,
+                    decision.payment_id,
+                    decision.discrepancy_reason,
                 )
         db.commit()
         return items
