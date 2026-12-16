@@ -2,6 +2,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import select
 
 from src.accounts.models import Hold, HoldStatus, LedgerEntry, LedgerEntryType
@@ -583,3 +585,11 @@ def test_review_requires_reason_and_persists_review(client):
     assert reviewed.json()["review_status"] == "REVIEWED"
     assert reviewed.json()["reviewed_by"] == "support-1"
     assert reviewed.json()["reviewed_reason"] == "Checked biller file"
+
+
+def test_reconciliation_migration_is_single_head_after_notifications():
+    script = ScriptDirectory.from_config(Config("alembic.ini"))
+    heads = script.get_revisions("heads")
+
+    assert len(heads) == 1
+    assert heads[0].down_revision == "c4d2e6606a91"
