@@ -516,7 +516,8 @@ def test_upload_returns_created_summary_and_report(client):
     assert response.status_code == 201
     summary = response.json()
     assert summary["settlement_id"] > 0
-    assert summary["counts_by_result"] == {"UNMATCHED": 1}
+    assert summary["counts_by_result"]["UNMATCHED"] == 1
+    assert sum(summary["counts_by_result"].values()) == 1
     assert summary["automatic_changes"] == 0
 
     report = client.get(

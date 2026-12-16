@@ -4,3 +4,11 @@ class SettlementAlreadyExistsError(Exception):
 
 class InvalidSettlementError(Exception):
     """Raised when settlement rows are invalid or duplicated."""
+
+
+class SettlementNotFoundError(Exception):
+    """Raised when a requested settlement report does not exist."""
+
+
+class ReconciliationItemNotFoundError(Exception):
+    """Raised when a requested reconciliation item does not exist."""

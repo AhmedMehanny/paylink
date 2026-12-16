@@ -13,14 +13,21 @@ from src.payments.models import Payment, PaymentStatus
 from src.reconciliation import repository
 from src.reconciliation.exceptions import (
     InvalidSettlementError,
+    ReconciliationItemNotFoundError,
     SettlementAlreadyExistsError,
+    SettlementNotFoundError,
 )
 from src.reconciliation.models import (
     ReconciliationItem,
     ReconciliationResult,
     ReviewStatus,
 )
-from src.reconciliation.schemas import ReconciliationDecision, SettlementRecordInput
+from src.reconciliation.schemas import (
+    ReconciliationDecision,
+    ReconciliationReportItem,
+    ReviewRequest,
+    SettlementRecordInput,
+)
 
 CSV_HEADERS = ("external_reference", "amount", "transaction_date")
 _CSV_AMOUNT = re.compile(r"^-?\d+\.\d{2}$")
@@ -246,6 +253,55 @@ def process_settlement(
     except Exception:
         db.rollback()
         raise
+
+
+def get_settlement_report(
+    db: Session, settlement_file_id: int
+) -> list[ReconciliationReportItem]:
+    settlement_file = repository.get_settlement_file_by_id(
+        db, settlement_file_id
+    )
+    if settlement_file is None:
+        raise SettlementNotFoundError("Settlement file not found")
+
+    file_amounts = {
+        record.external_reference: record.amount
+        for record in repository.get_settlement_records_for_file(
+            db, settlement_file_id
+        )
+    }
+    report = []
+    for item in repository.get_reconciliation_items_for_file(
+        db, settlement_file_id
+    ):
+        payment = db.get(Payment, item.payment_id) if item.payment_id else None
+        report.append(
+            ReconciliationReportItem(
+                id=item.id,
+                external_reference=item.external_reference,
+                result=item.result,
+                expected_amount=payment.bill_amount if payment else None,
+                file_amount=file_amounts.get(item.external_reference),
+                discrepancy_reason=item.discrepancy_reason,
+                review_status=item.review_status,
+            )
+        )
+    return report
+
+
+def review_reconciliation_item(
+    db: Session, item_id: int, request: ReviewRequest
+):
+    item = repository.get_reconciliation_item(db, item_id)
+    if item is None:
+        raise ReconciliationItemNotFoundError("Reconciliation item not found")
+    item.review_status = ReviewStatus.REVIEWED
+    item.reviewed_by = request.reviewer
+    item.reviewed_reason = request.reason
+    item.reviewed_at = datetime.now(UTC)
+    db.commit()
+    db.refresh(item)
+    return item
 
 
 def _validate_rows(
