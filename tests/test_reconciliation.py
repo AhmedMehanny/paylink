@@ -13,7 +13,13 @@ from src.reconciliation.exceptions import (
     InvalidSettlementError,
     SettlementAlreadyExistsError,
 )
-from src.reconciliation.models import ReconciliationResult, ReviewStatus, SettlementFile
+from src.reconciliation.models import (
+    ReconciliationItem,
+    ReconciliationResult,
+    ReviewStatus,
+    SettlementFile,
+    SettlementRecord,
+)
 from src.reconciliation.service import parse_settlement_csv, process_settlement
 
 
@@ -484,3 +490,95 @@ def test_invalid_settlement_rows_save_nothing(db):
         )
 
     assert db.query(SettlementFile).count() == 0
+
+
+def _upload_csv(
+    client,
+    content=(
+        "external_reference,amount,transaction_date\n"
+        "unknown-ref,10.00,2026-12-16T12:00:00+00:00\n"
+    ),
+):
+    return client.post(
+        "/reconciliation/settlements",
+        data={
+            "biller": "ElectroCo",
+            "settlement_date": "2026-12-16",
+            "is_complete": "true",
+        },
+        files={"file": ("settlement.csv", content, "text/csv")},
+    )
+
+
+def test_upload_returns_created_summary_and_report(client):
+    response = _upload_csv(client)
+
+    assert response.status_code == 201
+    summary = response.json()
+    assert summary["settlement_id"] > 0
+    assert summary["counts_by_result"] == {"UNMATCHED": 1}
+    assert summary["automatic_changes"] == 0
+
+    report = client.get(
+        f"/reconciliation/settlements/{summary['settlement_id']}/report"
+    )
+    assert report.status_code == 200
+    report_item = report.json()[0]
+    assert report_item["external_reference"] == "unknown-ref"
+    assert report_item["result"] == "UNMATCHED"
+    assert report_item["expected_amount"] is None
+    assert report_item["file_amount"] == "10.00"
+    assert report_item["discrepancy_reason"] is None
+    assert report_item["review_status"] == "OPEN"
+
+
+def test_second_upload_for_biller_and_date_returns_conflict(client):
+    first = _upload_csv(client)
+    second = _upload_csv(client)
+
+    assert first.status_code == 201
+    assert second.status_code == 409
+
+
+def test_bad_csv_returns_422_and_saves_no_records(client, test_db):
+    response = _upload_csv(
+        client,
+        "reference,amount,transaction_date\n"
+        "unknown-ref,10.00,2026-12-16T12:00:00+00:00\n",
+    )
+
+    assert response.status_code == 422
+    with test_db() as db:
+        assert db.scalars(select(SettlementFile)).all() == []
+        assert db.scalars(select(SettlementRecord)).all() == []
+        assert db.scalars(select(ReconciliationItem)).all() == []
+
+
+def test_unknown_settlement_report_returns_404(client):
+    response = client.get("/reconciliation/settlements/999999/report")
+
+    assert response.status_code == 404
+
+
+def test_review_requires_reason_and_persists_review(client):
+    upload = _upload_csv(client)
+    settlement_id = upload.json()["settlement_id"]
+    report = client.get(
+        f"/reconciliation/settlements/{settlement_id}/report"
+    )
+    item_id = report.json()[0]["id"]
+
+    missing_reason = client.post(
+        f"/reconciliation/items/{item_id}/review",
+        json={"reviewer": "support-1"},
+    )
+    assert missing_reason.status_code == 422
+
+    reviewed = client.post(
+        f"/reconciliation/items/{item_id}/review",
+        json={"reviewer": "support-1", "reason": "Checked biller file"},
+    )
+    assert reviewed.status_code == 200
+    assert reviewed.json()["review_status"] == "REVIEWED"
+    assert reviewed.json()["reviewed_by"] == "support-1"
+    assert reviewed.json()["reviewed_reason"] == "Checked biller file"
