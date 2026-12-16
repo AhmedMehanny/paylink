@@ -84,10 +84,11 @@ def match_settlement_records(
     if is_complete:
         for payment in payments_by_reference.values():
             if (
-                payment.external_reference not in seen_references
-                and payment.status == PaymentStatus.UNKNOWN
-                and _as_utc(payment.created_at) <= _as_utc(cutoff)
+                payment.external_reference in seen_references
+                or _as_utc(payment.created_at) > _as_utc(cutoff)
             ):
+                continue
+            if payment.status == PaymentStatus.UNKNOWN:
                 decisions.append(
                     ReconciliationDecision(
                         payment_id=payment.id,
@@ -95,6 +96,18 @@ def match_settlement_records(
                         result=ReconciliationResult.AUTO_FAILED,
                         discrepancy_reason=(
                             "Unknown payment is absent from a complete "
+                            "settlement file"
+                        ),
+                    )
+                )
+            elif payment.status == PaymentStatus.COMPLETED:
+                decisions.append(
+                    ReconciliationDecision(
+                        payment_id=payment.id,
+                        external_reference=payment.external_reference,
+                        result=ReconciliationResult.MISSING,
+                        discrepancy_reason=(
+                            "Completed payment is absent from the "
                             "settlement file"
                         ),
                     )
