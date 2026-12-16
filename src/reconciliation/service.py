@@ -1,6 +1,9 @@
+import csv
+import re
 from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from io import StringIO
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -18,6 +21,62 @@ from src.reconciliation.models import (
     ReviewStatus,
 )
 from src.reconciliation.schemas import ReconciliationDecision, SettlementRecordInput
+
+CSV_HEADERS = ("external_reference", "amount", "transaction_date")
+_CSV_AMOUNT = re.compile(r"^-?\d+\.\d{2}$")
+
+
+def parse_settlement_csv(content: bytes | str) -> list[SettlementRecordInput]:
+    """Parse and validate settlement CSV content before any database writes."""
+    try:
+        text = content.decode("utf-8-sig") if isinstance(content, bytes) else content
+    except UnicodeDecodeError as exc:
+        raise InvalidSettlementError("Settlement file must be UTF-8 CSV") from exc
+
+    try:
+        reader = csv.DictReader(StringIO(text))
+        if tuple(reader.fieldnames or ()) != CSV_HEADERS:
+            raise InvalidSettlementError(
+                "Settlement CSV header must be " + ",".join(CSV_HEADERS)
+            )
+        rows = []
+        for row in reader:
+            if None in row or any(value is None for value in row.values()):
+                raise InvalidSettlementError("Settlement CSV row has wrong columns")
+            amount_text = row["amount"].strip()
+            if not _CSV_AMOUNT.fullmatch(amount_text):
+                raise InvalidSettlementError(
+                    "Settlement amounts must be decimal values with two places"
+                )
+            amount = Decimal(amount_text)
+            if amount < 0:
+                raise InvalidSettlementError(
+                    "Settlement amounts cannot be negative"
+                )
+            try:
+                transaction_date = datetime.fromisoformat(
+                    row["transaction_date"].strip()
+                )
+            except ValueError as exc:
+                raise InvalidSettlementError(
+                    "Settlement transaction date must be ISO datetime"
+                ) from exc
+            if transaction_date.tzinfo is None or transaction_date.utcoffset() is None:
+                raise InvalidSettlementError(
+                    "Settlement transaction dates must include a timezone offset"
+                )
+            rows.append(
+                SettlementRecordInput(
+                    external_reference=row["external_reference"].strip(),
+                    amount=amount,
+                    transaction_date=transaction_date,
+                )
+            )
+        return _validate_rows(rows)
+    except InvalidSettlementError:
+        raise
+    except (csv.Error, ValueError) as exc:
+        raise InvalidSettlementError("Settlement CSV is invalid") from exc
 
 
 def match_settlement_records(
@@ -210,7 +269,10 @@ def _validate_rows(
     for row in normalized:
         if row.amount < 0:
             raise InvalidSettlementError("Settlement amounts cannot be negative")
-        if row.transaction_date.tzinfo is None:
+        if (
+            row.transaction_date.tzinfo is None
+            or row.transaction_date.utcoffset() is None
+        ):
             raise InvalidSettlementError(
                 "Settlement transaction dates must include a timezone offset"
             )
