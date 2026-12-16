@@ -9,9 +9,12 @@ from src.billers.gateway import FakeBillerGateway
 from src.payments import service as payment_service
 from src.payments.models import PaymentStatus
 from src.payments.schemas import PaymentCreate
-from src.reconciliation.exceptions import SettlementAlreadyExistsError
-from src.reconciliation.models import ReconciliationResult, ReviewStatus
-from src.reconciliation.service import process_settlement
+from src.reconciliation.exceptions import (
+    InvalidSettlementError,
+    SettlementAlreadyExistsError,
+)
+from src.reconciliation.models import ReconciliationResult, ReviewStatus, SettlementFile
+from src.reconciliation.service import parse_settlement_csv, process_settlement
 
 
 def _create_unknown_payment(db, make_customer, key):
@@ -426,3 +429,58 @@ def test_duplicate_settlement_upload_does_not_repeat_money_changes(
     assert sum(entry.entry_type == LedgerEntryType.RELEASE for entry in ledger_after_replay) == (
         resolution == "failed"
     )
+
+
+def test_parse_settlement_csv_accepts_required_format():
+    rows = parse_settlement_csv(
+        "external_reference,amount,transaction_date\n"
+        "payment-001,350.00,2026-12-16T12:30:00+02:00\n"
+    )
+
+    assert len(rows) == 1
+    assert rows[0].external_reference == "payment-001"
+    assert rows[0].amount == Decimal("350.00")
+    assert rows[0].transaction_date.utcoffset() == timedelta(hours=2)
+
+
+@pytest.mark.parametrize(
+    "content",
+    (
+        "reference,amount,transaction_date\nref-1,1.00,2026-12-16T12:00:00+00:00\n",
+        "external_reference,amount,transaction_date\nref-1,abc,2026-12-16T12:00:00+00:00\n",
+        "external_reference,amount,transaction_date\nref-1,-1.00,2026-12-16T12:00:00+00:00\n",
+        "external_reference,amount,transaction_date\nref-1,1.00,2026-12-16T12:00:00+00:00\nref-1,1.00,2026-12-16T12:00:00+00:00\n",
+        "external_reference,amount,transaction_date\nref-1,1.00,2026-12-16T12:00:00\n",
+    ),
+)
+def test_parse_settlement_csv_rejects_invalid_data(content):
+    with pytest.raises(InvalidSettlementError):
+        parse_settlement_csv(content)
+
+
+def test_invalid_settlement_rows_save_nothing(db):
+    now = datetime.now(UTC)
+    duplicate_rows = [
+        {
+            "external_reference": "duplicate-reference",
+            "amount": "1.00",
+            "transaction_date": now,
+        },
+        {
+            "external_reference": "duplicate-reference",
+            "amount": "2.00",
+            "transaction_date": now,
+        },
+    ]
+
+    with pytest.raises(InvalidSettlementError):
+        process_settlement(
+            db,
+            biller="ElectroCo",
+            settlement_date=now.date(),
+            cutoff=now + timedelta(days=1),
+            is_complete=True,
+            rows=duplicate_rows,
+        )
+
+    assert db.query(SettlementFile).count() == 0
