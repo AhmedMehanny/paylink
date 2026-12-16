@@ -68,7 +68,8 @@ Use a clean, committed checkout and make sure Docker Desktop is running. From
 the repository root:
 
 ```powershell
-.\scripts\deploy.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
+$LASTEXITCODE
 ```
 
 The script uses the same `paylink-deploy` Compose project as the pipeline. Its
@@ -84,7 +85,8 @@ Get-Content C:\ProgramData\PayLink\deploy\last-good-sha
 To request rollback by hand:
 
 ```powershell
-.\scripts\rollback.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\rollback.ps1
+$LASTEXITCODE
 ```
 
 Rollback reads the saved SHA, checks it out in a uniquely named temporary Git
