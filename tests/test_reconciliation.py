@@ -592,4 +592,4 @@ def test_reconciliation_migration_is_single_head_after_notifications():
     heads = script.get_revisions("heads")
 
     assert len(heads) == 1
-    assert heads[0].down_revision == "c4d2e6606a91"
+    assert heads[0].down_revision == "b06f8e3b4a3f"
