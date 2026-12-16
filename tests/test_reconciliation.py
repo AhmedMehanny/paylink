@@ -4,11 +4,12 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from src.accounts.models import Hold, HoldStatus, LedgerEntry
+from src.accounts.models import Hold, HoldStatus, LedgerEntry, LedgerEntryType
 from src.billers.gateway import FakeBillerGateway
 from src.payments import service as payment_service
 from src.payments.models import PaymentStatus
 from src.payments.schemas import PaymentCreate
+from src.reconciliation.exceptions import SettlementAlreadyExistsError
 from src.reconciliation.models import ReconciliationResult, ReviewStatus
 from src.reconciliation.service import process_settlement
 
@@ -351,3 +352,77 @@ def test_unknown_external_reference_is_flagged_unmatched(db):
     assert items[0].payment_id is None
     assert items[0].result == ReconciliationResult.UNMATCHED
     assert items[0].review_status == ReviewStatus.OPEN
+
+
+@pytest.mark.parametrize("resolution", ("completed", "failed"))
+def test_duplicate_settlement_upload_does_not_repeat_money_changes(
+    db, make_customer, resolution
+):
+    payment = _create_unknown_payment(
+        db, make_customer, f"reconciliation-replay-{resolution}-001"
+    )
+    hold = db.get(Hold, payment.hold_id)
+    now = datetime.now(UTC)
+    rows = (
+        [
+            {
+                "external_reference": payment.external_reference,
+                "amount": "350.00",
+                "transaction_date": now,
+            }
+        ]
+        if resolution == "completed"
+        else []
+    )
+    settlement_date = now.date()
+    cutoff = now + timedelta(days=1)
+
+    process_settlement(
+        db,
+        biller="ElectroCo",
+        settlement_date=settlement_date,
+        cutoff=cutoff,
+        is_complete=True,
+        rows=rows,
+    )
+    ledger_before_replay = db.scalars(
+        select(LedgerEntry)
+        .where(LedgerEntry.wallet_id == payment.wallet_id)
+        .order_by(LedgerEntry.id)
+    ).all()
+    ledger_snapshot = [
+        (entry.id, entry.entry_type, entry.amount, entry.hold_id)
+        for entry in ledger_before_replay
+    ]
+    status_after_first_run = payment.status
+    hold_status_after_first_run = hold.status
+
+    with pytest.raises(SettlementAlreadyExistsError):
+        process_settlement(
+            db,
+            biller="ElectroCo",
+            settlement_date=settlement_date,
+            cutoff=cutoff,
+            is_complete=True,
+            rows=rows,
+        )
+
+    db.refresh(payment)
+    db.refresh(hold)
+    ledger_after_replay = db.scalars(
+        select(LedgerEntry)
+        .where(LedgerEntry.wallet_id == payment.wallet_id)
+        .order_by(LedgerEntry.id)
+    ).all()
+    assert payment.status == status_after_first_run
+    assert hold.status == hold_status_after_first_run
+    assert [
+        (entry.id, entry.entry_type, entry.amount, entry.hold_id)
+        for entry in ledger_after_replay
+    ] == ledger_snapshot
+    assert sum(entry.entry_type == LedgerEntryType.DEBIT for entry in ledger_after_replay) == (
+        resolution == "completed"
+    )
+    assert sum(entry.entry_type == LedgerEntryType.RELEASE for entry in ledger_after_replay) == (
+        resolution == "failed"
+    )
