@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select
 
 from src.accounts.models import Hold, HoldStatus, LedgerEntry
@@ -29,7 +30,10 @@ def _create_unknown_payment(db, make_customer, key):
     return payment
 
 
-def test_failed_payment_listed_is_flagged_without_changing_money(db, make_customer):
+@pytest.mark.parametrize("file_amount", ("350.00", "425.00"))
+def test_failed_payment_listed_is_flagged_without_changing_money(
+    db, make_customer, file_amount
+):
     customer = make_customer("1000.00")
     payment = payment_service.initiate_payment(
         db,
@@ -63,7 +67,7 @@ def test_failed_payment_listed_is_flagged_without_changing_money(db, make_custom
         rows=[
             {
                 "external_reference": payment.external_reference,
-                "amount": "350.00",
+                "amount": file_amount,
                 "transaction_date": datetime(2026, 12, 16, 12, tzinfo=UTC),
             }
         ],
@@ -85,9 +89,11 @@ def test_failed_payment_listed_is_flagged_without_changing_money(db, make_custom
         for entry in ledger_after
     ] == ledger_snapshot
     assert len(items) == 1
-    assert items[0].result == ReconciliationResult.MATCHED
+    assert items[0].result == ReconciliationResult.STATUS_MISMATCH
     assert items[0].review_status == ReviewStatus.OPEN
     assert "refunded" in items[0].discrepancy_reason.lower()
+    assert "350.00" in items[0].discrepancy_reason
+    assert file_amount in items[0].discrepancy_reason
 
 
 def test_unknown_payment_listed_is_completed_and_hold_captured_once(
