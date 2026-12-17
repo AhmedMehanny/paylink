@@ -37,3 +37,25 @@ def test_health_reports_database_down_when_query_fails(client):
 
     assert response.status_code == 503
     assert response.json() == {"status": "degraded", "database": "down"}
+
+
+def test_openapi_documents_accounts_and_wallet_endpoints(client):
+    schema = client.get("/openapi.json").json()
+    paths = schema["paths"]
+
+    expected_operations = {
+        ("/accounts/register", "post"),
+        ("/accounts/{customer_id}", "get"),
+        ("/accounts/{customer_id}/balance", "get"),
+        ("/accounts/{customer_id}/kyc", "post"),
+        ("/accounts/{customer_id}/top-up", "post"),
+        ("/accounts/{customer_id}/transactions", "get"),
+    }
+
+    documented_operations = {
+        (path, method)
+        for path, operations in paths.items()
+        for method in operations
+    }
+
+    assert expected_operations <= documented_operations
