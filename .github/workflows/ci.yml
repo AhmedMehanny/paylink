@@ -60,3 +60,18 @@ jobs:
 
       - name: Build Docker image
         run: docker build -t paylink:ci .
+
+  deploy:
+    needs: build-lint-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Deploy full stack
+        shell: powershell
+        run: ./scripts/deploy.ps1
