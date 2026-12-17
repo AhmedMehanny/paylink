@@ -1,5 +1,3 @@
-# Phase 1 skeleton: the database starts now.
-# Add the `app` service once the framework is chosen.
 services:
   db:
     image: postgres:16
@@ -21,9 +19,32 @@ services:
     build: .
     ports:
       - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
     depends_on:
       db:
         condition: service_healthy
+
+  notification-worker:
+    build: .
+    command: ["python", "-m", "src.notifications.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+      NOTIFICATION_ENABLED_CHANNELS: "sms,push"
+      NOTIFICATION_RETRY_INTERVAL_SECONDS: "60"
+      NOTIFICATION_WORKER_POLL_SECONDS: "5"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   dbdata:

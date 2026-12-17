@@ -24,6 +24,9 @@ from src.billers.gateway import (
     BillerStatus,
     BillerTimeoutError,
 )
+from src.notifications.service import (
+    enqueue_payment_notifications,
+)
 from src.payments import repository
 from src.payments.exceptions import (
     IdempotencyConflictError,
@@ -413,6 +416,11 @@ def _complete(db, payment) -> Payment:
             "Biller confirmed payment",
         )
 
+        enqueue_payment_notifications(
+            db,
+            payment,
+            outcome=S.COMPLETED,
+        )
         db.commit()
         return payment
 
@@ -446,6 +454,11 @@ def _fail(db, payment, error_code, message) -> Payment:
             "Held funds released to wallet",
 )
 
+        enqueue_payment_notifications(
+            db,
+            payment,
+            outcome=S.FAILED,
+        )
         db.commit()
         return payment
 
@@ -516,6 +529,12 @@ def _mark_unknown(db, payment, reason: str) -> Payment:
     # Hold stays active because the biller outcome is uncertain.
     _transition(db, payment, S.UNKNOWN, reason)
 
+    enqueue_payment_notifications(
+        db,
+        payment,
+        outcome=S.UNKNOWN,
+    )
+
     _schedule_next_retry(
         payment,
         datetime.now(UTC),
@@ -576,8 +595,14 @@ def _retry_one(db, payment, gateway, now) -> Payment:
                 S.UNKNOWN,
                 "Biller timeout on resend",
             )
+            enqueue_payment_notifications(
+                db,
+                payment,
+                outcome=S.UNKNOWN,
+            )
 
         _schedule_next_retry(payment, now)
+
 
         db.commit()
         return payment
@@ -690,6 +715,12 @@ def reconcile_sent_payments(
             )
 
             _schedule_next_retry(payment, now)
+
+            enqueue_payment_notifications(
+                db,
+                payment,
+                outcome=S.UNKNOWN,
+            )
 
             db.commit()
 
