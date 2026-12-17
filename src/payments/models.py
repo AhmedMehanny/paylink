@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     CheckConstraint,
@@ -19,6 +20,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from src.payments.exceptions import InvalidPaymentTransitionError
 from src.shared.database import Base
 
+if TYPE_CHECKING:
+    from src.accounts.models import Agent
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
@@ -52,12 +55,18 @@ class Payment(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
+
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("customers.id"), nullable=False
     )
     wallet_id: Mapped[int] = mapped_column(
         ForeignKey("wallets.id"), nullable=False
     )
+
+    agent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agents.id"), nullable=True, index=True
+    )
+
     # Hold lives in accounts; we point to it instead of changing its table.
     hold_id: Mapped[int | None] = mapped_column(
         ForeignKey("holds.id"), unique=True, nullable=True
@@ -65,27 +74,37 @@ class Payment(Base):
 
     biller: Mapped[str] = mapped_column(String(20), nullable=False)
     subscriber_number: Mapped[str] = mapped_column(String(30), nullable=False)
-    bill_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
+    bill_amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False
+    )
     fee_amount: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), default=Decimal("0.00"), nullable=False
     )
     commission_amount: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), default=Decimal("0.00"), nullable=False
     )
-    total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    total_amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False
+    )
 
     status: Mapped[PaymentStatus] = mapped_column(
-        payment_status_enum, default=PaymentStatus.INITIATED, nullable=False
+        payment_status_enum,
+        default=PaymentStatus.INITIATED,
+        nullable=False,
     )
+
     external_reference: Mapped[str] = mapped_column(
         String(64), unique=True, nullable=False
     )
     failure_reason: Mapped[str | None] = mapped_column(String(255))
     error_code: Mapped[str | None] = mapped_column(String(50))
+
     retry_count: Mapped[int] = mapped_column(default=0, nullable=False)
     next_retry_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -94,24 +113,31 @@ class Payment(Base):
     )
 
     events: Mapped[list["PaymentEvent"]] = relationship(
-        back_populates="payment", order_by="PaymentEvent.id"
+        back_populates="payment",
+        order_by="PaymentEvent.id",
     )
+
+    agent: Mapped["Agent | None"] = relationship()
 
 
 class PaymentEvent(Base):
     __tablename__ = "payment_events"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
+
     payment_id: Mapped[int] = mapped_column(
         ForeignKey("payments.id"), nullable=False, index=True
     )
+
     from_status: Mapped[PaymentStatus | None] = mapped_column(
         payment_status_enum, nullable=True
     )
     to_status: Mapped[PaymentStatus] = mapped_column(
         payment_status_enum, nullable=False
     )
+
     reason: Mapped[str | None] = mapped_column(String(255))
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -123,18 +149,26 @@ class IdempotencyKey(Base):
     __tablename__ = "idempotency_keys"
 
     __table_args__ = (
-        UniqueConstraint("customer_id", "key_value", name="uq_idem_customer_key"),
+        UniqueConstraint(
+            "customer_id",
+            "key_value",
+            name="uq_idem_customer_key",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("customers.id"), nullable=False
     )
+
     key_value: Mapped[str] = mapped_column(String(100), nullable=False)
     request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+
     payment_id: Mapped[int | None] = mapped_column(
         ForeignKey("payments.id"), unique=True, nullable=True
     )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -143,6 +177,7 @@ class IdempotencyKey(Base):
 # ----------------------------------------------------------------
 # Payment state machine (State pattern)
 # ----------------------------------------------------------------
+
 S = PaymentStatus
 
 
@@ -175,7 +210,6 @@ class SentToBillerState(PaymentState):
 
 class UnknownState(PaymentState):
     status = S.UNKNOWN
-    # SENT_TO_BILLER = retry that re-sends because the biller never saw it
     allowed_next = frozenset({S.COMPLETED, S.FAILED, S.SENT_TO_BILLER})
 
 
@@ -228,6 +262,7 @@ def apply_transition(payment: Payment, target: PaymentStatus) -> PaymentStatus:
         )
 
     payment.status = target
+
     if target in _SETS_COMPLETED_AT:
         payment.completed_at = utcnow()
 
