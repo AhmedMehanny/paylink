@@ -8,7 +8,8 @@ from src.accounts.exceptions import (
     WalletBlockedError,
     WalletNotFoundError,
 )
-from src.billers.gateway import BillerGateway, FakeBillerGateway
+from src.payments.gateways import get_gateway
+from src.fees import FeeCalculator
 from src.payments import service
 from src.payments.exceptions import IdempotencyConflictError, PaymentNotFoundError
 from src.payments.schemas import (
@@ -21,11 +22,15 @@ from src.shared.database import get_db
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
 
-_gateway = FakeBillerGateway()  # swap for the real biller client later
+_calculator = FeeCalculator()
 
 
-def get_biller_gateway() -> BillerGateway:
-    return _gateway
+def get_gateways() -> service.GatewayResolver:
+    return get_gateway
+
+
+def get_fee_calculator() -> FeeCalculator:
+    return _calculator
 
 
 @router.post("", response_model=PaymentResponse, status_code=status.HTTP_201_CREATED)
@@ -33,10 +38,13 @@ def create_payment(
     data: PaymentCreate,
     idempotency_key: Annotated[str, Header(min_length=8, max_length=100)],
     db: Annotated[Session, Depends(get_db)],
-    gateway: Annotated[BillerGateway, Depends(get_biller_gateway)],
+    gateways: Annotated[service.GatewayResolver, Depends(get_gateways)],
+    calculator: Annotated[FeeCalculator, Depends(get_fee_calculator)],
 ):
     try:
-        return service.initiate_payment(db, data, idempotency_key, gateway)
+        return service.initiate_payment(
+            db, data, idempotency_key, gateways, calculator
+        )
     except (CustomerNotFoundError, WalletNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except WalletBlockedError as exc:
@@ -48,9 +56,9 @@ def create_payment(
 @router.post("/retry-unknown", response_model=list[PaymentResponse])
 def retry_unknown(
     db: Annotated[Session, Depends(get_db)],
-    gateway: Annotated[BillerGateway, Depends(get_biller_gateway)],
+    gateways: Annotated[service.GatewayResolver, Depends(get_gateways)],
 ):
-    return service.retry_unknown_payments(db, gateway)
+    return service.retry_unknown_payments(db, gateways)
 
 @router.post("/topupnet/callback")
 def topupnet_callback(
@@ -90,6 +98,6 @@ def payment_events(payment_id: int, db: Annotated[Session, Depends(get_db)]):
 @router.post("/reconcile-sent", response_model=list[PaymentResponse])
 def reconcile_sent(
     db: Annotated[Session, Depends(get_db)],
-    gateway: Annotated[BillerGateway, Depends(get_biller_gateway)],
+    gateways: Annotated[service.GatewayResolver, Depends(get_gateways)],
 ):
-    return service.reconcile_sent_payments(db, gateway)
+    return service.reconcile_sent_payments(db, gateways)
