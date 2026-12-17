@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.accounts.models import Customer
+from src.events.outbox import add_event
 from src.notifications.models import (
     Notification,
     NotificationAttempt,
@@ -61,6 +62,7 @@ def enqueue_payment_notifications(
 
     message = _payment_message(payment, outcome, biller_name)
     queued = list(existing)
+    created = []
     for channel in _enabled_payment_channels():
         if channel in existing_channels:
             continue
@@ -73,8 +75,15 @@ def enqueue_payment_notifications(
         )
         db.add(notification)
         queued.append(notification)
+        created.append(notification)
 
     db.flush()
+    for notification in created:
+        add_event(
+            db,
+            "notification.requested",
+            {"notification_id": notification.id},
+        )
     return queued
 
 

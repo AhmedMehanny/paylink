@@ -1,4 +1,18 @@
 services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    volumes:
+      - ./docker/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
   db:
     image: postgres:16
     environment:
@@ -46,11 +60,36 @@ services:
       db:
         condition: service_healthy
 
+  event-relay:
+    build: .
+    command: ["python", "-m", "src.events.relay"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+      BROKER_URL: amqp://guest:guest@rabbitmq:5672/%2F
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  reconciliation-consumer:
+    build: .
+    command: ["python", "-m", "src.events.reconciliation_consumer"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+      BROKER_URL: amqp://guest:guest@rabbitmq:5672/%2F
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
   notification-worker:
     build: .
     command: ["python", "-m", "src.notifications.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+      BROKER_URL: amqp://guest:guest@rabbitmq:5672/%2F
       NOTIFICATION_ENABLED_CHANNELS: "sms,push"
       NOTIFICATION_RETRY_INTERVAL_SECONDS: "60"
       NOTIFICATION_WORKER_POLL_SECONDS: "5"

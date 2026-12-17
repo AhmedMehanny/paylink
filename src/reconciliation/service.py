@@ -8,6 +8,7 @@ from io import StringIO
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from src.events.outbox import add_event
 from src.payments import service as payment_service
 from src.payments.models import Payment, PaymentStatus
 from src.reconciliation import repository
@@ -243,6 +244,27 @@ def process_settlement(
                     decision.payment_id,
                     decision.discrepancy_reason,
                 )
+        counts_by_result = {result.value: 0 for result in ReconciliationResult}
+        for item in items:
+            counts_by_result[item.result.value] += 1
+        automatic_changes = sum(
+            counts_by_result[result.value]
+            for result in (
+                ReconciliationResult.AUTO_COMPLETED,
+                ReconciliationResult.AUTO_FAILED,
+            )
+        )
+        add_event(
+            db,
+            "reconciliation.completed",
+            {
+                "settlement_id": settlement_file.id,
+                "biller": biller,
+                "settlement_date": settlement_date.isoformat(),
+                "counts_by_result": counts_by_result,
+                "automatic_changes": automatic_changes,
+            },
+        )
         db.commit()
         return items
     except IntegrityError as exc:
