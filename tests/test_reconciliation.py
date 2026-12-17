@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -83,18 +83,19 @@ def test_failed_payment_listed_is_flagged_without_changing_money(
     ]
     payment_status = payment.status
     hold_status = hold.status
+    settlement_time = datetime.now(UTC)
 
     items = process_settlement(
         db,
         biller="ElectroCo",
-        settlement_date=date(2026, 12, 16),
-        cutoff=datetime(2026, 12, 16, 23, 59, 59, tzinfo=UTC),
+        settlement_date=settlement_time.date(),
+        cutoff=settlement_time + timedelta(days=1),
         is_complete=True,
         rows=[
             {
                 "external_reference": payment.external_reference,
                 "amount": file_amount,
-                "transaction_date": datetime(2026, 12, 16, 12, tzinfo=UTC),
+                "transaction_date": settlement_time,
             }
         ],
     )
