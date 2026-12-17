@@ -14,6 +14,7 @@ class TopUpNetCallback(BaseModel):
 
 class PaymentCreate(BaseModel):
     customer_id: int
+    biller: Literal["ElectroCo", "AquaCo", "TopUpNet"]
     subscriber_number: str = Field(min_length=5, max_length=30, pattern=r"^\d+$")
     bill_amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
 
@@ -23,6 +24,7 @@ class PaymentResponse(BaseModel):
 
     id: int
     customer_id: int
+    biller: str
     subscriber_number: str
     bill_amount: Decimal
     fee_amount: Decimal

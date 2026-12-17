@@ -63,9 +63,13 @@ class Payment(Base):
         ForeignKey("holds.id"), unique=True, nullable=True
     )
 
+    biller: Mapped[str] = mapped_column(String(20), nullable=False)
     subscriber_number: Mapped[str] = mapped_column(String(30), nullable=False)
     bill_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     fee_amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), default=Decimal("0.00"), nullable=False
+    )
+    commission_amount: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), default=Decimal("0.00"), nullable=False
     )
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
