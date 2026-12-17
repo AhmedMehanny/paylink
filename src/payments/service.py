@@ -3,6 +3,7 @@ import hashlib
 import json
 import uuid
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -24,6 +25,7 @@ from src.billers.gateway import (
     BillerStatus,
     BillerTimeoutError,
 )
+from src.fees import FeeCalculator
 from src.notifications.service import (
     enqueue_payment_notifications,
 )
@@ -59,6 +61,8 @@ SENT_TO_BILLER_TIMEOUT_SECONDS = 120
 
 S = PaymentStatus
 
+GatewayResolver = Callable[[str], BillerGateway]
+
 
 # --------------------------------------------------
 # Fraud checks - Chain of Responsibility
@@ -69,7 +73,8 @@ class FraudContext:
     db: Session
     wallet: Wallet
     payment_id: int
-    amount: Decimal
+    amount: Decimal  # bill + fee
+    bill_amount: Decimal
     now: datetime
 
 
@@ -96,7 +101,7 @@ class FraudCheck(ABC):
 class AmountRangeCheck(FraudCheck):
 
     def check(self, ctx: FraudContext) -> None:
-        if not (MIN_PAYMENT <= ctx.amount <= MAX_PAYMENT):
+        if not (MIN_PAYMENT <= ctx.bill_amount <= MAX_PAYMENT):
             raise PaymentRejectedError(
                 "AMOUNT_OUT_OF_RANGE",
                 f"Payment amount must be between {MIN_PAYMENT} and {MAX_PAYMENT}",
@@ -158,15 +163,11 @@ def build_default_chain() -> FraudCheck:
 # Helpers
 # --------------------------------------------------
 
-def calculate_fee(_bill_amount: Decimal) -> Decimal:
-    # Placeholder for FeeRule / Promotion logic
-    return Decimal("0.00")
-
-
 def _fingerprint(data: PaymentCreate) -> str:
     payload = json.dumps(
         {
             "customer_id": data.customer_id,
+            "biller": data.biller,
             "subscriber_number": data.subscriber_number,
             "bill_amount": f"{data.bill_amount:.2f}",
         },
@@ -217,7 +218,8 @@ def initiate_payment(
     db: Session,
     data: PaymentCreate,
     idempotency_key: str,
-    gateway: BillerGateway,
+    gateways: GatewayResolver,
+    calculator: FeeCalculator,
     fraud_chain: FraudCheck | None = None,
 ) -> Payment:
 
@@ -245,16 +247,20 @@ def initiate_payment(
     if wallet.status == WalletStatus.BLOCKED:
         raise WalletBlockedError("Blocked wallet cannot make payments")
 
-    fee = calculate_fee(data.bill_amount)
+    # Resolve first: a config error must fail before any money is held.
+    gateway = gateways(data.biller)
+    fee = calculator.calculate(data.biller, data.bill_amount)
 
     try:
         payment = repository.create_payment(
             db,
             customer_id=customer.id,
             wallet_id=wallet.id,
+            biller=data.biller,
             subscriber_number=data.subscriber_number,
             bill_amount=data.bill_amount,
             fee_amount=fee,
+            commission_amount=calculator.commission(fee),
             total_amount=data.bill_amount + fee,
             status=S.INITIATED,
             external_reference=uuid.uuid4().hex,
@@ -360,6 +366,7 @@ def _process(db, payment, wallet, gateway, chain) -> Payment:
         wallet=wallet,
         payment_id=payment.id,
         amount=payment.total_amount,
+        bill_amount=payment.bill_amount,
         now=datetime.now(UTC),
     )
 
@@ -411,9 +418,29 @@ def _send_to_biller(db, payment, gateway) -> Payment:
         )
 
     except BillerTimeoutError:
-        return _mark_unknown(db, payment, "Biller timeout")
+        result = None
 
-    return _apply_biller_result(db, payment, result)
+    return _settle(db, payment.id, result)
+
+
+def _settle(db, payment_id, result: BillerResult | None, now=None) -> Payment:
+    """Apply a result that arrived while the row was unlocked."""
+    payment = repository.get_payment_for_update(db, payment_id)
+
+    # A callback (or another worker) already decided it.
+    if payment.status not in (S.SENT_TO_BILLER, S.UNKNOWN):
+        db.rollback()
+        return payment
+
+    if result and result.status in (BillerStatus.SUCCESS, BillerStatus.FAILED):
+        payment.next_retry_at = None
+        return _apply_biller_result(db, payment, result)
+
+    if payment.status == S.UNKNOWN:
+        db.rollback()
+        return payment
+
+    return _mark_unknown(db, payment, "Biller outcome unknown", now)
 
 
 def _apply_biller_result(
@@ -515,7 +542,7 @@ def process_topupnet_callback(
         external_reference,
     )
 
-    if payment is None:
+    if payment is None or payment.biller != "TopUpNet":
         raise PaymentNotFoundError("Payment not found")
 
     # Ignore duplicate callbacks after a final state.
@@ -559,7 +586,7 @@ def _reject(db, payment, code: str, message: str) -> Payment:
     return payment
 
 
-def _mark_unknown(db, payment, reason: str) -> Payment:
+def _mark_unknown(db, payment, reason: str, now=None) -> Payment:
 
     # Hold stays active because the biller outcome is uncertain.
     _transition(db, payment, S.UNKNOWN, reason)
@@ -572,7 +599,7 @@ def _mark_unknown(db, payment, reason: str) -> Payment:
 
     _schedule_next_retry(
         payment,
-        datetime.now(UTC),
+        now or datetime.now(UTC),
     )
 
     db.commit()
@@ -597,6 +624,7 @@ def _schedule_next_retry(payment: Payment, now: datetime) -> None:
 def _retry_one(db, payment, gateway, now) -> Payment:
 
     payment.retry_count += 1
+    resent = False
 
     try:
         result = gateway.get_status(payment.external_reference)
@@ -611,6 +639,7 @@ def _retry_one(db, payment, gateway, now) -> Payment:
             )
 
             db.commit()
+            resent = True
 
             result = gateway.send(
                 payment.external_reference,
@@ -621,24 +650,11 @@ def _retry_one(db, payment, gateway, now) -> Payment:
     except BillerTimeoutError:
         result = None
 
+    if resent:
+        return _settle(db, payment.id, result, now)
+
     if result is None or result.status == BillerStatus.PENDING:
-
-        if payment.status != S.UNKNOWN:
-            _transition(
-                db,
-                payment,
-                S.UNKNOWN,
-                "Biller timeout on resend",
-            )
-            enqueue_payment_notifications(
-                db,
-                payment,
-                outcome=S.UNKNOWN,
-            )
-
         _schedule_next_retry(payment, now)
-
-
         db.commit()
         return payment
 
@@ -647,7 +663,7 @@ def _retry_one(db, payment, gateway, now) -> Payment:
 
 def retry_unknown_payments(
     db: Session,
-    gateway: BillerGateway,
+    gateways: GatewayResolver,
     now: datetime | None = None,
 ) -> list[Payment]:
 
@@ -671,7 +687,7 @@ def retry_unknown_payments(
             continue
 
         processed.append(
-            _retry_one(db, payment, gateway, now)
+            _retry_one(db, payment, gateways(payment.biller), now)
         )
 
     return processed
@@ -683,7 +699,7 @@ def retry_unknown_payments(
 
 def reconcile_sent_payments(
     db: Session,
-    gateway: BillerGateway,
+    gateways: GatewayResolver,
     now: datetime | None = None,
 ) -> list[Payment]:
 
@@ -725,6 +741,8 @@ def reconcile_sent_payments(
         ):
             db.rollback()
             continue
+
+        gateway = gateways(payment.biller)
 
         try:
             result = gateway.get_status(payment.external_reference)
