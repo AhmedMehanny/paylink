@@ -13,7 +13,10 @@ app = FastAPI(title="AquaCo mock")
 beh = Behavior()  # set delay 2-4 via /control for realistic behaviour
 add_control(app, beh)
 
-BILLS = {"W-77": ("Mona Hassan", Decimal("200.00"))}
+BILLS = {
+    "W-77": ("Mona Hassan", Decimal("200.00")),
+    "10002": ("Mona Hassan", Decimal("200.00")),
+}
 PAID: dict[str, str] = {}
 
 

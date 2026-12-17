@@ -1,4 +1,3 @@
-
 import os
 from decimal import Decimal
 
@@ -12,7 +11,9 @@ from src.billers.gateway import (
 )
 
 DEFAULT_BASE_URL = "http://localhost:9003"
-DEFAULT_TIMEOUT_SECONDS = 5.0
+DEFAULT_CALLBACK_URL = "http://localhost:8000/payments/topupnet/callback"
+DEFAULT_TIMEOUT_SECONDS = 10.0
+_INCONCLUSIVE_STATUS_CODES = {408, 409, 429}
 
 
 class TopUpNetGateway(BillerGateway):
@@ -33,7 +34,10 @@ class TopUpNetGateway(BillerGateway):
     def from_env(cls):
         return cls(
             base_url=os.getenv("TOPUPNET_BASE_URL", DEFAULT_BASE_URL),
-            callback_url=os.environ["TOPUPNET_CALLBACK_URL"],
+            callback_url=os.getenv(
+                "TOPUPNET_CALLBACK_URL",
+                DEFAULT_CALLBACK_URL,
+            ),
             timeout=float(
                 os.getenv(
                     "BILLER_TIMEOUT_SECONDS",
@@ -66,6 +70,12 @@ class TopUpNetGateway(BillerGateway):
             return BillerResult(
                 status=BillerStatus.PENDING,
                 message="TopUpNet accepted the request; awaiting callback",
+            )
+
+        if response.status_code in _INCONCLUSIVE_STATUS_CODES:
+            return BillerResult(
+                status=BillerStatus.PENDING,
+                message="TopUpNet response is inconclusive",
             )
 
         if 400 <= response.status_code < 500:
