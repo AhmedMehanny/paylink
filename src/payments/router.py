@@ -8,10 +8,10 @@ from src.accounts.exceptions import (
     WalletBlockedError,
     WalletNotFoundError,
 )
-from src.payments.gateways import get_gateway
 from src.fees import FeeCalculator
 from src.payments import service
 from src.payments.exceptions import IdempotencyConflictError, PaymentNotFoundError
+from src.payments.gateways import get_gateway
 from src.payments.schemas import (
     PaymentCreate,
     PaymentEventResponse,

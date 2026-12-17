@@ -16,7 +16,8 @@ from src.billers.gateway import (
 from src.fees import FeeCalculator
 from src.payments import service
 from src.payments.exceptions import IdempotencyConflictError
-from src.payments.models import Payment, PaymentStatus as S
+from src.payments.models import Payment
+from src.payments.models import PaymentStatus as S
 from src.payments.schemas import PaymentCreate
 
 
