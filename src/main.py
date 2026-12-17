@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from src.accounts.router import router as accounts_router
 from src.payments.router import router as payments_router
+from src.reconciliation.router import router as reconciliation_router
 
 app = FastAPI(
     title="PayLink API",
@@ -11,6 +12,7 @@ app = FastAPI(
 
 app.include_router(accounts_router)
 app.include_router(payments_router)
+app.include_router(reconciliation_router)
 
 
 @app.get("/")

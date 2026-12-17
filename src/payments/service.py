@@ -30,6 +30,7 @@ from src.notifications.service import (
 from src.payments import repository
 from src.payments.exceptions import (
     IdempotencyConflictError,
+    InvalidPaymentTransitionError,
     PaymentNotFoundError,
     PaymentRejectedError,
 )
@@ -312,6 +313,40 @@ def get_payment(db: Session, payment_id: int) -> Payment:
 def get_payment_events(db: Session, payment_id: int):
     get_payment(db, payment_id)
     return repository.get_events(db, payment_id)
+
+
+def resolve_unknown_as_completed(db: Session, payment_id: int) -> Payment:
+    """Resolve an Unknown payment as completed, safely tolerating a replay."""
+    payment = repository.get_payment_for_update(db, payment_id)
+    if payment is None:
+        raise PaymentNotFoundError("Payment not found")
+    if payment.status == S.COMPLETED:
+        return payment
+    if payment.status != S.UNKNOWN:
+        raise InvalidPaymentTransitionError(
+            f"Only Unknown payments can be reconciled, got {payment.status.value}"
+        )
+    return _complete(db, payment)
+
+
+def resolve_unknown_as_failed(
+    db: Session,
+    payment_id: int,
+    reason: str = "Payment missing from a complete settlement file",
+) -> Payment:
+    """Fail and refund an Unknown payment, safely tolerating a replay."""
+    payment = repository.get_payment_for_update(db, payment_id)
+    if payment is None:
+        raise PaymentNotFoundError("Payment not found")
+    if payment.status == S.REFUNDED:
+        events = repository.get_events(db, payment_id)
+        if events and events[-1].from_status == S.FAILED:
+            return payment
+    if payment.status != S.UNKNOWN:
+        raise InvalidPaymentTransitionError(
+            f"Only Unknown payments can be reconciled, got {payment.status.value}"
+        )
+    return _fail(db, payment, "SETTLEMENT_MISSING", reason)
 
 
 # --------------------------------------------------
