@@ -1,4 +1,3 @@
-
 import hashlib
 import json
 import uuid
@@ -14,6 +13,7 @@ from sqlalchemy.orm import Session
 from src.accounts import repository as accounts_repository
 from src.accounts import service as accounts_service
 from src.accounts.exceptions import (
+    AgentNotFoundError,
     InsufficientFundsError,
     WalletBlockedError,
     WalletNotFoundError,
@@ -26,9 +26,7 @@ from src.billers.gateway import (
     BillerTimeoutError,
 )
 from src.fees import FeeCalculator
-from src.notifications.service import (
-    enqueue_payment_notifications,
-)
+from src.notifications.service import enqueue_payment_notifications
 from src.payments import repository
 from src.payments.exceptions import (
     IdempotencyConflictError,
@@ -73,7 +71,7 @@ class FraudContext:
     db: Session
     wallet: Wallet
     payment_id: int
-    amount: Decimal  # bill + fee
+    amount: Decimal
     bill_amount: Decimal
     now: datetime
 
@@ -167,6 +165,7 @@ def _fingerprint(data: PaymentCreate) -> str:
     payload = json.dumps(
         {
             "customer_id": data.customer_id,
+            "agent_id": data.agent_id,
             "biller": data.biller,
             "subscriber_number": data.subscriber_number,
             "bill_amount": f"{data.bill_amount:.2f}",
@@ -247,24 +246,39 @@ def initiate_payment(
     if wallet.status == WalletStatus.BLOCKED:
         raise WalletBlockedError("Blocked wallet cannot make payments")
 
+    # Validate the agent when the payment is made on their behalf.
+    if data.agent_id is not None:
+        agent = accounts_repository.get_agent(db, data.agent_id)
+
+        if agent is None or not agent.is_active:
+            raise AgentNotFoundError("Agent not found or inactive")
+
+    # Resolve first: a config error must fail before any money is held.
     # Resolve first: a config error must fail before any money is held.
     gateway = gateways(data.biller)
     fee = calculator.calculate(data.biller, data.bill_amount)
+    commission = (
+        calculator.commission(fee)
+        if data.agent_id is not None
+        else Decimal("0.00")
+    )
 
     try:
         payment = repository.create_payment(
             db,
             customer_id=customer.id,
             wallet_id=wallet.id,
+            agent_id=data.agent_id,
             biller=data.biller,
             subscriber_number=data.subscriber_number,
             bill_amount=data.bill_amount,
             fee_amount=fee,
-            commission_amount=calculator.commission(fee),
+            commission_amount=commission,
             total_amount=data.bill_amount + fee,
             status=S.INITIATED,
             external_reference=uuid.uuid4().hex,
         )
+
 
         repository.create_idempotency_key(
             db,
@@ -324,14 +338,18 @@ def get_payment_events(db: Session, payment_id: int):
 def resolve_unknown_as_completed(db: Session, payment_id: int) -> Payment:
     """Resolve an Unknown payment as completed, safely tolerating a replay."""
     payment = repository.get_payment_for_update(db, payment_id)
+
     if payment is None:
         raise PaymentNotFoundError("Payment not found")
+
     if payment.status == S.COMPLETED:
         return payment
+
     if payment.status != S.UNKNOWN:
         raise InvalidPaymentTransitionError(
             f"Only Unknown payments can be reconciled, got {payment.status.value}"
         )
+
     return _complete(db, payment)
 
 
@@ -342,16 +360,21 @@ def resolve_unknown_as_failed(
 ) -> Payment:
     """Fail and refund an Unknown payment, safely tolerating a replay."""
     payment = repository.get_payment_for_update(db, payment_id)
+
     if payment is None:
         raise PaymentNotFoundError("Payment not found")
+
     if payment.status == S.REFUNDED:
         events = repository.get_events(db, payment_id)
+
         if events and events[-1].from_status == S.FAILED:
             return payment
+
     if payment.status != S.UNKNOWN:
         raise InvalidPaymentTransitionError(
             f"Only Unknown payments can be reconciled, got {payment.status.value}"
         )
+
     return _fail(db, payment, "SETTLEMENT_MISSING", reason)
 
 
@@ -478,11 +501,21 @@ def _complete(db, payment) -> Payment:
             "Biller confirmed payment",
         )
 
+        # Commission is credited only after successful payment completion.
+        if payment.agent_id is not None:
+            accounts_repository.create_agent_commission_entry(
+                db=db,
+                agent_id=payment.agent_id,
+                payment_id=payment.id,
+                amount=payment.commission_amount,
+            )
+
         enqueue_payment_notifications(
             db,
             payment,
             outcome=S.COMPLETED,
         )
+
         db.commit()
         return payment
 
@@ -507,26 +540,29 @@ def _fail(db, payment, error_code, message) -> Payment:
             payment,
             S.FAILED,
             message or "Biller rejected payment",
-)
+        )
 
         _transition(
             db,
             payment,
             S.REFUNDED,
             "Held funds released to wallet",
-)
+        )
 
         enqueue_payment_notifications(
             db,
             payment,
             outcome=S.FAILED,
         )
+
         db.commit()
         return payment
 
     except Exception:
         db.rollback()
         raise
+
+
 # --------------------------------------------------
 # TopUpNet asynchronous callback
 # --------------------------------------------------

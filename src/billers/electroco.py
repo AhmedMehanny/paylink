@@ -1,4 +1,3 @@
-
 """ElectroCo V2 adapter: REST/JSON with HMAC-SHA256 request signing."""
 
 import hashlib
@@ -20,6 +19,7 @@ from .gateway import (
 DEFAULT_BASE_URL = "http://localhost:9001"
 DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_API_SECRET = "development-electroco-secret"
+_INCONCLUSIVE_STATUS_CODES = {408, 409, 429}
 
 
 class ElectroCoGateway(BillerGateway):
@@ -66,9 +66,7 @@ class ElectroCoGateway(BillerGateway):
         return int(piasters)
 
     def _signature(self, method: str, path: str, body: bytes) -> str:
-        canonical = (
-            f"{method.upper()}\n{path}\n".encode() + body
-        )
+        canonical = f"{method.upper()}\n{path}\n".encode() + body
 
         return hmac.new(
             self._api_secret.encode("utf-8"),
@@ -101,7 +99,7 @@ class ElectroCoGateway(BillerGateway):
             headers["Content-Type"] = "application/json"
 
         try:
-            return self._client.request(
+            response = self._client.request(
                 method,
                 path,
                 content=body,
@@ -111,6 +109,13 @@ class ElectroCoGateway(BillerGateway):
             raise BillerTimeoutError(
                 f"ElectroCo did not answer: {exc}"
             ) from exc
+
+        if response.status_code in _INCONCLUSIVE_STATUS_CODES:
+            raise BillerTimeoutError(
+                f"ElectroCo answered {response.status_code}"
+            )
+
+        return response
 
     def send(
         self,
@@ -156,7 +161,7 @@ class ElectroCoGateway(BillerGateway):
 
         if 400 <= response.status_code < 500:
             return BillerResult(
-                BillerStatus.FAILED,
+                BillerStatus.PENDING,
                 error_code=self._error_code(response),
                 message="ElectroCo rejected the status request",
             )

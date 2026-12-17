@@ -1,187 +1,118 @@
-
 import hashlib
 import hmac
 import json
+from decimal import Decimal
 
-from fastapi.testclient import TestClient
+import httpx
+import pytest
 
-from mock_billers import aquaco, electroco, topupnet
+from src.billers.electroco import ElectroCoGateway
+from src.billers.gateway import BillerStatus, BillerTimeoutError
 
-ELECTROCO_SECRET = "development-electroco-secret"
+SECRET = "test-electroco-secret"
 
 
-def electroco_v2_headers(method, path, payload):
-    body = json.dumps(
-        payload,
-        separators=(",", ":"),
-    ).encode("utf-8")
-
-    canonical = (
-        f"{method.upper()}\n{path}\n".encode() + body
+def make_gateway(handler):
+    client = httpx.Client(
+        base_url="http://electroco.test",
+        transport=httpx.MockTransport(handler),
     )
+    return ElectroCoGateway(client=client, api_secret=SECRET)
 
-    signature = hmac.new(
-        ELECTROCO_SECRET.encode("utf-8"),
+
+def test_send_v2_signs_request_and_converts_to_piasters():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["version"] = request.headers.get("X-API-Version")
+        seen["signature"] = request.headers.get("X-ElectroCo-Signature")
+        seen["raw_body"] = request.content
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(200, json={"status": "PAID"})
+
+    result = make_gateway(handler).send("ref-1", "1001", Decimal("350.25"))
+
+    canonical = b"POST\n/payments\n" + seen["raw_body"]
+    expected_sig = hmac.new(
+        SECRET.encode("utf-8"),
         canonical,
         hashlib.sha256,
     ).hexdigest()
 
-    return body, {
-        "Content-Type": "application/json",
-        "X-API-Version": "2",
-        "X-ElectroCo-Signature": signature,
-    }
-
-
-def test_electroco_pay_is_idempotent():
-    client = TestClient(electroco.app)
-
-    client.post("/control", json={"mode": "ok"})
-
-    payload = {
-        "transaction_reference": "r1",
+    assert result.status == BillerStatus.SUCCESS
+    assert seen["path"] == "/payments"
+    assert seen["version"] == "2"
+    assert seen["signature"] == expected_sig
+    assert seen["payload"] == {
+        "transaction_reference": "ref-1",
         "meter_id": "1001",
-        "amount_piasters": 35000,
+        "amount_piasters": 35025,
     }
 
-    body, headers = electroco_v2_headers(
-        "POST",
-        "/payments",
-        payload,
+
+def test_send_rejects_float_or_more_than_two_decimals():
+    gateway = make_gateway(lambda r: httpx.Response(200))
+
+    with pytest.raises(TypeError):
+        gateway.send("ref-f", "1001", 10.5)
+
+    with pytest.raises(ValueError):
+        gateway.send("ref-d", "1001", Decimal("10.125"))
+
+
+def test_send_422_maps_to_failed_with_error_code():
+    gateway = make_gateway(
+        lambda r: httpx.Response(
+            422,
+            json={"detail": {"code": "E100", "message": "Refused"}},
+        )
     )
 
-    first = client.post(
-        "/payments",
-        content=body,
-        headers=headers,
-    )
+    result = gateway.send("ref-2", "1001", Decimal("100.00"))
 
-    second = client.post(
-        "/payments",
-        content=body,
-        headers=headers,
-    )
-
-    assert first.status_code == 200
-    assert first.json()["status"] == "PAID"
-    assert second.status_code == 200
-    assert second.json() == first.json()
+    assert result.status == BillerStatus.FAILED
+    assert result.error_code == "E100"
 
 
-def test_electroco_refuse_mode():
-    client = TestClient(electroco.app)
+@pytest.mark.parametrize("status_code", [408, 409, 429])
+def test_send_inconclusive_status_raises_timeout_error(status_code):
+    gateway = make_gateway(lambda r: httpx.Response(status_code))
 
-    client.post("/control", json={"mode": "refuse"})
-
-    payload = {
-        "transaction_reference": "r2",
-        "meter_id": "1001",
-        "amount_piasters": 35000,
-    }
-
-    body, headers = electroco_v2_headers(
-        "POST",
-        "/payments",
-        payload,
-    )
-
-    response = client.post(
-        "/payments",
-        content=body,
-        headers=headers,
-    )
-
-    assert response.status_code == 422
-    assert response.json()["detail"]["code"] == "E100"
-
-    client.post("/control", json={"mode": "ok"})
+    with pytest.raises(BillerTimeoutError):
+        gateway.send("ref-3", "1001", Decimal("100.00"))
 
 
-def test_aquaco_pay_ok():
-    client = TestClient(aquaco.app)
-    response = client.post(
-        "/soap",
-        content=(
-            '<Envelope><Body><Pay>'
-            '<Reference>r1</Reference>'
-            '<Account>1001</Account>'
-            '<Amount>100.00</Amount>'
-            '</Pay></Body></Envelope>'
-        ),
-        headers={"Content-Type": "text/xml"},
-    )
+def test_send_500_maps_to_pending():
+    gateway = make_gateway(lambda r: httpx.Response(500))
 
-    assert response.status_code == 200
+    result = gateway.send("ref-4", "1001", Decimal("100.00"))
+
+    assert result.status == BillerStatus.PENDING
 
 
-def test_aquaco_overpay_rejected():
-    client = TestClient(aquaco.app)
-    response = client.post(
-        "/soap",
-        content=(
-            '<Envelope><Body><Pay>'
-            '<Reference>r2</Reference>'
-            '<Account>1001</Account>'
-            '<Amount>999999.00</Amount>'
-            '</Pay></Body></Envelope>'
-        ),
-        headers={"Content-Type": "text/xml"},
-    )
+def test_send_network_timeout_raises_biller_timeout_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timeout", request=request)
 
-    assert response.status_code == 200
-    assert "Fault" in response.text
+    with pytest.raises(BillerTimeoutError):
+        make_gateway(handler).send("ref-5", "1001", Decimal("100.00"))
 
 
-def test_aquaco_refuse_mode():
-    client = TestClient(aquaco.app)
-    client.post("/control", json={"mode": "refuse"})
+def test_get_status_maps_paid_not_found_and_401_safely():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/paid"):
+            return httpx.Response(200, json={"status": "PAID"})
+        if request.url.path.endswith("/missing"):
+            return httpx.Response(404)
+        return httpx.Response(
+            401,
+            json={"detail": {"code": "E_SIGNATURE", "message": "Bad sig"}},
+        )
 
-    response = client.post(
-        "/soap",
-        content=(
-            '<Envelope><Body><Pay>'
-            '<Reference>r3</Reference>'
-            '<Account>1001</Account>'
-            '<Amount>100.00</Amount>'
-            '</Pay></Body></Envelope>'
-        ),
-        headers={"Content-Type": "text/xml"},
-    )
+    gateway = make_gateway(handler)
 
-    assert response.status_code == 200
-    assert "Fault" in response.text
-
-    client.post("/control", json={"mode": "ok"})
-
-
-def test_topupnet_accepts_and_sends_duplicate_callback():
-    client = TestClient(topupnet.app)
-
-    response = client.post(
-        "/topups",
-        json={
-            "reference": "r1",
-            "phone_number": "01000000000",
-            "amount": "100.00",
-            "callback_url": "http://test/callback",
-        },
-    )
-
-    assert response.status_code == 202
-    assert response.json()["status"] == "accepted"
-
-
-def test_aquaco_status_paid_and_not_found():
-    client = TestClient(aquaco.app)
-
-    response = client.post(
-        "/soap",
-        content=(
-            '<Envelope><Body><Status>'
-            '<Reference>unknown</Reference>'
-            '</Status></Body></Envelope>'
-        ),
-        headers={"Content-Type": "text/xml"},
-    )
-
-    assert response.status_code == 200
+    assert gateway.get_status("paid").status == BillerStatus.SUCCESS
+    assert gateway.get_status("missing").status == BillerStatus.NOT_FOUND
+    # Rejected status query must remain PENDING so held funds are not released.
+    assert gateway.get_status("bad-auth").status == BillerStatus.PENDING

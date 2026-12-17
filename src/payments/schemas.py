@@ -1,3 +1,4 @@
+
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -14,9 +15,18 @@ class TopUpNetCallback(BaseModel):
 
 class PaymentCreate(BaseModel):
     customer_id: int
+    agent_id: int | None = Field(default=None, gt=0)
     biller: Literal["ElectroCo", "AquaCo", "TopUpNet"]
-    subscriber_number: str = Field(min_length=5, max_length=30, pattern=r"^\d+$")
-    bill_amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    subscriber_number: str = Field(
+        min_length=5,
+        max_length=30,
+        pattern=r"^\d+$",
+    )
+    bill_amount: Decimal = Field(
+        gt=0,
+        max_digits=12,
+        decimal_places=2,
+    )
 
 
 class PaymentResponse(BaseModel):

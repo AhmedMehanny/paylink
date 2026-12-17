@@ -1,3 +1,4 @@
+
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
@@ -11,9 +12,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy import (
-    Enum as SQLAlchemyEnum,
-)
+from sqlalchemy import Enum as SQLAlchemyEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.shared.database import Base
@@ -33,6 +32,10 @@ class LedgerEntryType(str, Enum):
     CREDIT = "Credit"
     DEBIT = "Debit"
     RELEASE = "Release"
+
+
+class AgentLedgerEntryType(str, Enum):
+    COMMISSION = "Commission"
 
 
 class HoldStatus(str, Enum):
@@ -101,8 +104,6 @@ class LedgerEntry(Base):
         ForeignKey("wallets.id"), nullable=False
     )
 
-    # Links payment-related ledger entries to their wallet hold.
-    # Top-up entries can leave this field NULL.
     hold_id: Mapped[int | None] = mapped_column(
         ForeignKey("holds.id"),
         nullable=True,
@@ -163,4 +164,84 @@ class Agent(Base):
     is_active: Mapped[bool] = mapped_column(
         default=True,
         nullable=False,
+    )
+
+    wallet: Mapped["AgentWallet"] = relationship(
+        back_populates="agent",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+
+
+class AgentWallet(Base):
+    __tablename__ = "agent_wallets"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+
+    agent_id: Mapped[int] = mapped_column(
+        ForeignKey("agents.id"),
+        nullable=False,
+        unique=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    agent: Mapped["Agent"] = relationship(back_populates="wallet")
+
+    ledger_entries: Mapped[list["AgentLedgerEntry"]] = relationship(
+        back_populates="wallet",
+        order_by="AgentLedgerEntry.id",
+    )
+
+
+class AgentLedgerEntry(Base):
+    __tablename__ = "agent_ledger_entries"
+
+    __table_args__ = (
+        CheckConstraint(
+            "amount > 0",
+            name="ck_agent_ledger_amount_positive",
+        ),
+        UniqueConstraint(
+            "payment_id",
+            name="uq_agent_commission_payment",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+
+    agent_wallet_id: Mapped[int] = mapped_column(
+        ForeignKey("agent_wallets.id"),
+        nullable=False,
+        index=True,
+    )
+
+    payment_id: Mapped[int] = mapped_column(
+        ForeignKey("payments.id"),
+        nullable=False,
+    )
+
+    entry_type: Mapped[AgentLedgerEntryType] = mapped_column(
+        SQLAlchemyEnum(AgentLedgerEntryType),
+        default=AgentLedgerEntryType.COMMISSION,
+        nullable=False,
+    )
+
+    amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2),
+        nullable=False,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    wallet: Mapped["AgentWallet"] = relationship(
+        back_populates="ledger_entries"
     )

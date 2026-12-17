@@ -1,7 +1,6 @@
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.accounts import repository
@@ -22,6 +21,9 @@ from src.accounts.exceptions import (
 from src.accounts.models import HoldStatus, WalletStatus, WalletTier
 from src.accounts.schemas import CustomerCreate, TopUpRequest
 
+# --------------------------------------------------
+# Customer management
+# --------------------------------------------------
 
 def register_customer(db: Session, data: CustomerCreate):
     if repository.get_customer_by_mobile(db, data.mobile_number):
@@ -40,9 +42,10 @@ def register_customer(db: Session, data: CustomerCreate):
         db.commit()
         db.refresh(customer)
         return customer
-    except IntegrityError:
+
+    except Exception:
         db.rollback()
-        raise CustomerAlreadyExistsError("Customer already exists")
+        raise
 
 
 def get_customer(db: Session, customer_id: int):
@@ -54,6 +57,10 @@ def get_customer(db: Session, customer_id: int):
     return customer
 
 
+# --------------------------------------------------
+# Customer wallet
+# --------------------------------------------------
+
 def get_wallet_balance(db: Session, customer_id: int):
     wallet = repository.get_wallet_by_customer_id(db, customer_id)
 
@@ -61,38 +68,6 @@ def get_wallet_balance(db: Session, customer_id: int):
         raise WalletNotFoundError("Wallet not found")
 
     return repository.get_wallet_balances(db, wallet.id)
-
-
-def verify_customer_kyc(db: Session, customer_id: int, data):
-    customer = get_customer(db, customer_id)
-    wallet = repository.get_wallet_by_customer_id(db, customer_id)
-
-    if wallet is None:
-        raise WalletNotFoundError("Wallet not found")
-
-    if wallet.status == WalletStatus.BLOCKED:
-        raise WalletBlockedError("Blocked wallet cannot be upgraded")
-
-    if wallet.tier == WalletTier.VERIFIED:
-        raise WalletAlreadyVerifiedError("Wallet is already verified")
-
-    # Simulated KYC only: compares submitted data with stored customer data.
-    if (
-        customer.full_name.strip().casefold()
-        != data.full_name.strip().casefold()
-        or customer.national_id != data.national_id
-    ):
-        raise KYCVerificationError("KYC verification failed")
-
-    wallet.tier = WalletTier.VERIFIED
-    db.commit()
-    db.refresh(wallet)
-
-    return {
-        "message": "KYC verification successful",
-        "tier": wallet.tier.value,
-        "daily_spending_limit": Decimal("30000.00"),
-    }
 
 
 def top_up_wallet(
@@ -159,6 +134,108 @@ def get_customer_transaction_history(db: Session, customer_id: int):
 
     return repository.get_transaction_history(db, wallet.id)
 
+
+# --------------------------------------------------
+# KYC verification
+# --------------------------------------------------
+
+def verify_customer_kyc(db: Session, customer_id: int, data):
+    customer = get_customer(db, customer_id)
+    wallet = repository.get_wallet_by_customer_id(db, customer_id)
+
+    if wallet is None:
+        raise WalletNotFoundError("Wallet not found")
+
+    if wallet.status == WalletStatus.BLOCKED:
+        raise WalletBlockedError("Blocked wallet cannot be upgraded")
+
+    if wallet.tier == WalletTier.VERIFIED:
+        raise WalletAlreadyVerifiedError("Wallet is already verified")
+
+    # Simulated KYC: compare submitted data with stored customer data.
+    if (
+        customer.full_name.strip().casefold()
+        != data.full_name.strip().casefold()
+        or customer.national_id != data.national_id
+    ):
+        raise KYCVerificationError("KYC verification failed")
+
+    wallet.tier = WalletTier.VERIFIED
+
+    db.commit()
+    db.refresh(wallet)
+
+    return {
+        "message": "KYC verification successful",
+        "tier": wallet.tier.value,
+        "daily_spending_limit": Decimal("30000.00"),
+    }
+
+
+# --------------------------------------------------
+# Agent wallet and commission
+# --------------------------------------------------
+
+def get_agent_commission_balance(db: Session, agent_id: int) -> Decimal:
+    agent = repository.get_agent(db, agent_id)
+
+    if agent is None:
+        raise AgentNotFoundError("Agent not found")
+
+    wallet = repository.get_agent_wallet(db, agent_id)
+
+    if wallet is None:
+        return Decimal("0.00")
+
+    return repository.get_agent_wallet_balance(db, wallet.id)
+
+
+def credit_agent_commission(
+    db: Session,
+    agent_id: int,
+    payment_id: int,
+    amount: Decimal,
+    commit: bool = False,
+):
+    """
+    Record an agent commission in the agent ledger.
+
+    The caller controls the transaction by default so the commission
+    can be committed atomically with the payment completion.
+    """
+    agent = repository.get_agent(db, agent_id)
+
+    if agent is None:
+        raise AgentNotFoundError("Agent not found")
+
+    if amount < Decimal("0.00"):
+        raise ValueError("Commission amount cannot be negative")
+
+    try:
+        entry = repository.create_agent_commission_entry(
+            db=db,
+            agent_id=agent_id,
+            payment_id=payment_id,
+            amount=amount,
+        )
+
+        if commit:
+            db.commit()
+
+            if entry is not None:
+                db.refresh(entry)
+
+        return entry
+
+    except Exception:
+        if commit:
+            db.rollback()
+        raise
+
+
+# --------------------------------------------------
+# Wallet holds
+# --------------------------------------------------
 
 def create_wallet_hold(
     db: Session,

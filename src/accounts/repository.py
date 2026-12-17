@@ -1,3 +1,4 @@
+
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -5,6 +6,9 @@ from sqlalchemy.orm import Session
 
 from src.accounts.models import (
     Agent,
+    AgentLedgerEntry,
+    AgentLedgerEntryType,
+    AgentWallet,
     Customer,
     Hold,
     HoldStatus,
@@ -127,6 +131,83 @@ def get_transaction_history(db: Session, wallet_id: int):
 def get_agent(db: Session, agent_id: int):
     return db.get(Agent, agent_id)
 
+
+# --------------------------------------------------
+# Agent wallet and commission ledger
+# --------------------------------------------------
+
+def get_agent_wallet(db: Session, agent_id: int):
+    return db.scalar(
+        select(AgentWallet).where(AgentWallet.agent_id == agent_id)
+    )
+
+
+def get_or_create_agent_wallet(db: Session, agent_id: int):
+    wallet = get_agent_wallet(db, agent_id)
+
+    if wallet is not None:
+        return wallet
+
+    wallet = AgentWallet(agent_id=agent_id)
+    db.add(wallet)
+    db.flush()
+
+    return wallet
+
+
+def get_agent_wallet_balance(db: Session, agent_wallet_id: int) -> Decimal:
+    balance = db.scalar(
+        select(
+            func.coalesce(func.sum(AgentLedgerEntry.amount), 0)
+        ).where(
+            AgentLedgerEntry.agent_wallet_id == agent_wallet_id,
+            AgentLedgerEntry.entry_type == AgentLedgerEntryType.COMMISSION,
+        )
+    )
+
+    return Decimal(str(balance))
+
+
+def get_agent_commission_entry(db: Session, payment_id: int):
+    return db.scalar(
+        select(AgentLedgerEntry).where(
+            AgentLedgerEntry.payment_id == payment_id
+        )
+    )
+
+
+def create_agent_commission_entry(
+    db: Session,
+    agent_id: int,
+    payment_id: int,
+    amount: Decimal,
+):
+    if amount <= Decimal("0.00"):
+        return None
+
+    existing = get_agent_commission_entry(db, payment_id)
+
+    if existing is not None:
+        return existing
+
+    wallet = get_or_create_agent_wallet(db, agent_id)
+
+    entry = AgentLedgerEntry(
+        agent_wallet_id=wallet.id,
+        payment_id=payment_id,
+        entry_type=AgentLedgerEntryType.COMMISSION,
+        amount=amount,
+    )
+
+    db.add(entry)
+    db.flush()
+
+    return entry
+
+
+# --------------------------------------------------
+# Customer wallet ledger
+# --------------------------------------------------
 
 def create_ledger_entry(
     db: Session,
