@@ -1,3 +1,4 @@
+
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -8,6 +9,7 @@ from sqlalchemy import select
 
 from src.accounts.models import Hold, HoldStatus, LedgerEntry, LedgerEntryType
 from src.billers.gateway import FakeBillerGateway
+from src.fees import FeeCalculator
 from src.payments import service as payment_service
 from src.payments.models import PaymentStatus
 from src.payments.schemas import PaymentCreate
@@ -25,34 +27,42 @@ from src.reconciliation.models import (
 from src.reconciliation.service import parse_settlement_csv, process_settlement
 
 
-def _create_unknown_payment(db, make_customer, key):
+def _create_unknown_payment(db, make_customer, key, biller="ElectroCo"):
     customer = make_customer("1000.00")
+    gateway = FakeBillerGateway(
+        outcome="timeout", processed_on_timeout=False
+    )
+
     payment = payment_service.initiate_payment(
         db,
         PaymentCreate(
             customer_id=customer.id,
+            biller=biller,
             subscriber_number="01099999999",
             bill_amount=Decimal("350.00"),
         ),
         idempotency_key=key,
-        gateway=FakeBillerGateway(
-            outcome="timeout", processed_on_timeout=False
-        ),
+        gateways=lambda selected_biller: gateway,
+        calculator=FeeCalculator(),
     )
     return payment
 
 
 def _create_completed_payment(db, make_customer, key):
     customer = make_customer("1000.00")
+    gateway = FakeBillerGateway()
+
     return payment_service.initiate_payment(
         db,
         PaymentCreate(
             customer_id=customer.id,
+            biller="ElectroCo",
             subscriber_number="01099999999",
             bill_amount=Decimal("350.00"),
         ),
         idempotency_key=key,
-        gateway=FakeBillerGateway(),
+        gateways=lambda biller: gateway,
+        calculator=FeeCalculator(),
     )
 
 
@@ -61,16 +71,21 @@ def test_failed_payment_listed_is_flagged_without_changing_money(
     db, make_customer, file_amount
 ):
     customer = make_customer("1000.00")
+    gateway = FakeBillerGateway(outcome="fail")
+
     payment = payment_service.initiate_payment(
         db,
         PaymentCreate(
             customer_id=customer.id,
+            biller="ElectroCo",
             subscriber_number="01099999999",
             bill_amount=Decimal("350.00"),
         ),
         idempotency_key="reconciliation-hc7-001",
-        gateway=FakeBillerGateway(outcome="fail"),
+        gateways=lambda biller: gateway,
+        calculator=FeeCalculator(),
     )
+
     hold = db.get(Hold, payment.hold_id)
     ledger_before = db.scalars(
         select(LedgerEntry)
@@ -205,10 +220,16 @@ def test_incomplete_file_and_after_cutoff_payment_do_not_change_unknown(
     db, make_customer
 ):
     before_cutoff_payment = _create_unknown_payment(
-        db, make_customer, "reconciliation-incomplete-001"
+        db,
+        make_customer,
+        "reconciliation-incomplete-001",
+        biller="AquaCo",
     )
     after_cutoff_payment = _create_unknown_payment(
-        db, make_customer, "reconciliation-after-cutoff-001"
+        db,
+        make_customer,
+        "reconciliation-after-cutoff-001",
+        biller="TopUpNet",
     )
     before_hold = db.get(Hold, before_cutoff_payment.hold_id)
     after_hold = db.get(Hold, after_cutoff_payment.hold_id)
@@ -432,12 +453,14 @@ def test_duplicate_settlement_upload_does_not_repeat_money_changes(
         (entry.id, entry.entry_type, entry.amount, entry.hold_id)
         for entry in ledger_after_replay
     ] == ledger_snapshot
-    assert sum(entry.entry_type == LedgerEntryType.DEBIT for entry in ledger_after_replay) == (
-        resolution == "completed"
-    )
-    assert sum(entry.entry_type == LedgerEntryType.RELEASE for entry in ledger_after_replay) == (
-        resolution == "failed"
-    )
+    assert sum(
+        entry.entry_type == LedgerEntryType.DEBIT
+        for entry in ledger_after_replay
+    ) == (resolution == "completed")
+    assert sum(
+        entry.entry_type == LedgerEntryType.RELEASE
+        for entry in ledger_after_replay
+    ) == (resolution == "failed")
 
 
 def test_parse_settlement_csv_accepts_required_format():

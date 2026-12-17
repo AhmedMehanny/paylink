@@ -566,6 +566,7 @@ def test_transaction_history_includes_payment_status(
         customer_id=customer_id,
         wallet_id=wallet.id,
         hold_id=hold.id,
+        biller="ElectroCo",
         subscriber_number="01012345678",
         bill_amount=Decimal("25.50"),
         fee_amount=Decimal("0.00"),

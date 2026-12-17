@@ -1,3 +1,4 @@
+
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -6,6 +7,7 @@ from sqlalchemy import select
 from src.accounts import service as accounts_service
 from src.accounts.models import LedgerEntry
 from src.billers.gateway import FakeBillerGateway
+from src.fees import FeeCalculator
 from src.notifications.models import (
     Notification,
     NotificationChannel,
@@ -38,15 +40,19 @@ class RecordingSender:
 
 def create_payment(db, make_customer, gateway=None):
     customer = make_customer("1000.00")
+    selected_gateway = gateway or FakeBillerGateway()
+
     payment = payment_service.initiate_payment(
         db,
         PaymentCreate(
             customer_id=customer.id,
+            biller="ElectroCo",
             subscriber_number="01099999999",
             bill_amount=Decimal("350.00"),
         ),
         idempotency_key="notification-test-key-001",
-        gateway=gateway or FakeBillerGateway(),
+        gateways=lambda biller: selected_gateway,
+        calculator=FeeCalculator(),
     )
     return customer, payment
 
@@ -72,13 +78,12 @@ def test_completed_payment_queues_sms_and_push_with_receipt_details(
 
     assert {item.channel for item in notifications} == {
         NotificationChannel.SMS,
-        # NotificationChannel.EMAIL,
         NotificationChannel.PUSH,
     }
     assert all(item.status == NotificationStatus.PENDING for item in notifications)
     assert all("Mock Biller" not in item.message for item in notifications)
     assert all("your bill payment" in item.message.lower() for item in notifications)
-    assert all("350.00 EGP" in item.message for item in notifications)
+    assert all("352.50 EGP" in item.message for item in notifications)
     assert all(payment.external_reference in item.message for item in notifications)
 
 
@@ -87,6 +92,7 @@ def test_completed_payment_automatically_queues_notifications(
 ):
     _customer, payment = create_payment(db, make_customer)
     monkeypatch.setenv("NOTIFICATION_ENABLED_CHANNELS", "sms,push")
+
     notifications = db.scalars(
         select(Notification).where(Notification.payment_id == payment.id)
     ).all()
@@ -120,6 +126,7 @@ def test_failed_payment_automatically_queues_failure_notifications(
     }
     assert all(item.outcome == PaymentStatus.FAILED.value for item in notifications)
 
+
 def test_unknown_payment_notifies_once_after_reentering_unknown(
     db, make_customer, monkeypatch
 ):
@@ -145,12 +152,12 @@ def test_unknown_payment_notifies_once_after_reentering_unknown(
     }
     assert all("being processed" in item.message.lower() for item in notifications)
     assert all("remains held" in item.message.lower() for item in notifications)
-    assert all("350.00 EGP" in item.message for item in notifications)
+    assert all("352.50 EGP" in item.message for item in notifications)
     assert all(payment.external_reference in item.message for item in notifications)
 
     payment_service.retry_unknown_payments(
         db,
-        gateway,
+        lambda biller: gateway,
         now=datetime.now(UTC) + timedelta(days=1),
     )
 
@@ -172,7 +179,11 @@ def test_unknown_payment_notifies_once_after_reentering_unknown(
     assert {
         channel: sum(item.channel == channel for item in notifications)
         for channel in (NotificationChannel.SMS, NotificationChannel.PUSH)
-    } == {NotificationChannel.SMS: 1, NotificationChannel.PUSH: 1}
+    } == {
+        NotificationChannel.SMS: 1,
+        NotificationChannel.PUSH: 1,
+    }
+
 
 def test_failed_payment_message_says_held_amount_was_released(
     db, make_customer, monkeypatch
@@ -197,6 +208,7 @@ def test_one_provider_failure_does_not_block_other_channels_or_change_payment(
     monkeypatch.setenv("NOTIFICATION_ENABLED_CHANNELS", "sms,push")
     customer, payment = create_payment(db, make_customer)
     notifications = enqueue(db, payment, PaymentStatus.COMPLETED)
+
     before_balance = accounts_service.get_wallet_balance(db, customer.id)
     before_ledger = db.scalars(
         select(LedgerEntry).where(
@@ -207,6 +219,7 @@ def test_one_provider_failure_does_not_block_other_channels_or_change_payment(
         (entry.id, entry.entry_type, entry.amount, entry.hold_id)
         for entry in before_ledger
     ]
+
     now = datetime(2026, 12, 15, tzinfo=UTC)
     senders = {
         NotificationChannel.SMS: RecordingSender(failures=1),
@@ -227,6 +240,7 @@ def test_one_provider_failure_does_not_block_other_channels_or_change_payment(
             LedgerEntry.wallet_id == customer.wallet.id
         )
     ).all()
+
     assert statuses[NotificationChannel.SMS] == NotificationStatus.PENDING
     assert statuses[NotificationChannel.PUSH] == NotificationStatus.SENT
     assert payment.status == PaymentStatus.COMPLETED
@@ -242,16 +256,19 @@ def test_initial_attempt_plus_three_retries_ends_undelivered_with_history(
 ):
     monkeypatch.setenv("NOTIFICATION_ENABLED_CHANNELS", "sms,push")
     _customer, payment = create_payment(db, make_customer)
+
     [sms] = [
         item
         for item in enqueue(db, payment, PaymentStatus.COMPLETED)
         if item.channel == NotificationChannel.SMS
     ]
+
     sender = RecordingSender(failures=4)
     senders = {
         NotificationChannel.SMS: sender,
         NotificationChannel.PUSH: RecordingSender(),
     }
+
     start = datetime(2026, 12, 15, tzinfo=UTC)
     interval = timedelta(seconds=17)
 
@@ -269,23 +286,29 @@ def test_initial_attempt_plus_three_retries_ends_undelivered_with_history(
     assert sms.attempt_count == 4
     assert len(sms.attempts) == 4
     assert [attempt.attempt_number for attempt in sms.attempts] == [1, 2, 3, 4]
-    assert all(attempt.error_message == "provider unavailable" for attempt in sms.attempts)
+    assert all(
+        attempt.error_message == "provider unavailable"
+        for attempt in sms.attempts
+    )
 
 
 def test_successful_notification_is_not_retried(db, make_customer, monkeypatch):
     monkeypatch.setenv("NOTIFICATION_ENABLED_CHANNELS", "sms,email,push")
     _customer, payment = create_payment(db, make_customer)
+
     [email] = [
         item
         for item in enqueue(db, payment, PaymentStatus.COMPLETED)
         if item.channel == NotificationChannel.EMAIL
     ]
+
     sender = RecordingSender()
     senders = {
         NotificationChannel.SMS: RecordingSender(),
         NotificationChannel.EMAIL: sender,
         NotificationChannel.PUSH: RecordingSender(),
     }
+
     start = datetime(2026, 12, 15, tzinfo=UTC)
 
     process_due_notifications(db, senders, now=start)
@@ -322,7 +345,7 @@ def test_message_uses_neutral_biller_wording_and_optional_name(
 
     assert all("Mock Biller" not in item.message for item in neutral)
     assert all("your bill payment" in item.message.lower() for item in neutral)
-    assert all("350.00 EGP" in item.message for item in neutral)
+    assert all("352.50 EGP" in item.message for item in neutral)
     assert all(payment.external_reference in item.message for item in neutral)
     assert "ElectroCo" in named
 
@@ -333,6 +356,7 @@ def test_sms_and_push_use_their_configured_recipients(
     monkeypatch.setenv("NOTIFICATION_ENABLED_CHANNELS", "sms,push")
     customer, payment = create_payment(db, make_customer)
     enqueue(db, payment, PaymentStatus.COMPLETED)
+
     sms_sender = RecordingSender()
     push_sender = RecordingSender()
 
