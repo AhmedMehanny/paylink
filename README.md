@@ -2,11 +2,18 @@
 
 Bill-payment and wallet backend (electricity, water, mobile, internet) - Year Work Project.
 
-## Run
-```bash
-git clone <repo-url>
-cd paylink && docker compose up --build
+## Run from a clean clone
+
+Prerequisite: Docker Desktop with Docker Compose available. From a directory
+where you want the clone to live, run these two commands:
+
+```powershell
+git clone https://github.com/AhmedMehanny/paylink.git
+docker compose -f paylink/docker-compose.yml up --build
 ```
+
+The second command starts the stack in the foreground. The repository owner
+should verify these commands from a fresh clone before submission.
 
 - API docs: <http://localhost:8000/docs>
 - Health check: <http://localhost:8000/health>
@@ -42,5 +49,6 @@ Architecture and operations docs: [ADRs](docs/adr/README.md),
 [architecture quality](docs/architecture-quality.md),
 [deployment comparison](docs/deployment-comparison.md),
 [deployment and rollback](docs/deployment.md), [events](docs/events.md),
-[notifications](docs/notifications.md), and
+[notifications](docs/notifications.md),
+[contributing](CONTRIBUTING.md), and
 [reconciliation](docs/reconciliation.md).
