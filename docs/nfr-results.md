@@ -105,3 +105,23 @@ pre-migration movements and are not backfilled. The scoped fresh-customer check
 returned 2 ledger entries + 1 hold and 3 corresponding audit records with
 `missing_count: 0` and `result: PASS`. Direct PostgreSQL UPDATE and DELETE
 attempts both returned exit code 1 and `ERROR: audit_logs are append-only`.
+
+## Load diagnosis
+
+The recorded baseline used the AquaCo profile and achieved `12.54 req/s` with
+zero Locust failures. The current configuration evidence shows one Uvicorn
+worker by default in the app's Compose command (`PAYLINK_UVICORN_WORKERS`),
+the synchronous `/payments` FastAPI handler and
+synchronous `httpx.Client` biller adapter, SQLAlchemy's default connection pool
+configuration in `src/shared/database.py`, and an AquaCo mock delay default of
+zero in `mock_billers/common.py`. TopUpNet's separate callback delay defaults to
+one second. These facts identify candidates to measure; they do not establish
+which candidate caused the baseline throughput.
+
+`scripts/nfr_load.py` now supports the controlled `AquaCo` and `ElectroCo`
+profiles through `NFR_BILLER`; the app worker count can be set with
+`PAYLINK_UVICORN_WORKERS` and defaults to one. Comparative baseline, ElectroCo,
+and multi-worker results remain pending. Record `docker stats --no-stream`, app
+and mock logs, request latency, error count, and ledger-derived closing
+balances. Do not treat the older run as a zero-delay control unless the mock
+control response and run configuration are captured with that run.
