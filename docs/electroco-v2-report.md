@@ -1,32 +1,87 @@
-# ElectroCo v2 change report
+# ElectroCo API v2 change report
 
-## Result
+## Adapter change evidence
 
-ElectroCo v2 is implemented as a REST/JSON `BillerGateway` adapter. The adapter sends `X-API-Version: 2`, signs the HTTP method, path, and exact request body with HMAC-SHA256, and converts EGP decimal amounts to integer piasters. It maps successful payment/status responses to `SUCCESS`, definite 4xx payment refusal to `FAILED`, and transport errors, 408/409/429, or server errors to an inconclusive result so a timeout does not release held funds prematurely.
+The initial ElectroCo adapter commit is `767f71abe54741d2c6894713530f4fc689b8d25b`.
+The real output of `git diff --name-only 767f71a^ 767f71a` is:
 
-The adapter is registered through the biller resolver and configured by `ELECTROCO_BASE_URL` and `ELECTROCO_API_SECRET`. Compose points it at the ElectroCo mock. The mock validates the version/signature, exposes bill inquiry and payment routes, and keeps payment references idempotent in memory.
+```text
+src/billers/electroco.py
+tests/test_electroco_adapter.py
+```
 
-## Change scope and modifiability evidence
+This narrow adapter commit changed no Accounts, Payments, Fees, or Notifications
+files. It is the evidence for the isolated adapter addition.
 
-| Change set | Paths changed | Protected domain files (Accounts, Payments, Fees, Notifications) | What this demonstrates |
-| --- | --- | ---: | --- |
-| Initial ElectroCo adapter, commit `767f71a` | `src/billers/electroco.py`, `tests/test_electroco_adapter.py` | 0 | The provider-specific adapter was introduced without editing those modules. |
-| Follow-up adapter and integration work, commits `528261b` and `4a8586e` | Adapter/mock hardening, `src/billers/registry.py`, Compose/Docker, generic payment gateway and route/service/repository wiring, integration tests | Payments files were changed | End-to-end provider selection and callback integration needed generic Payments wiring. This broader integration does not meet a strict zero-Protected-File criterion. |
+## End-to-end integration scope
 
-Therefore, the narrow adapter addition meets the zero-file criterion; the full end-to-end v2 delivery does not if all adjacent payment wiring is counted in the ElectroCo change set. A reproducible acceptance check should report both scopes and use `git diff --name-only <baseline>..<candidate>` with a protected-path filter. The historical commit comparison is evidence of the implementation path, not a new controlled change experiment.
+The later integration/hardening commit is `4a8586e7b7f1f284d4aa7cab8a21a7a7e752d6f3`.
+The real output of `git diff --name-only 4a8586e^ 4a8586e` is:
 
-## Existing verification coverage
+```text
+Dockerfile
+docker-compose.yml
+mock_billers/aquaco.py
+src/billers/electroco.py
+src/billers/registry.py
+src/billers/topupnet.py
+src/payments/gateways.py
+tests/test_biller_payment_integration.py
+tests/test_electroco_adapter.py
+```
 
-`tests/test_electroco_adapter.py` contains cases for the v2 version header and HMAC signature, piaster conversion, invalid decimal precision/type, 422 error mapping, inconclusive status codes, transport timeout, and payment-status mapping. `tests/test_biller_payment_integration.py` covers API-to-adapter behavior. This report does not claim a fresh test run; run the suite locally before delivery.
+This broader integration changed `src/payments/gateways.py`. Therefore, the
+isolated adapter addition satisfies the zero-protected-module criterion, but
+the full wiring change does not satisfy a strict interpretation that the
+end-to-end ElectroCo v2 change touch no Payments files. This distinction must
+remain explicit in the final report.
 
-## Limits and follow-up
+The code path registers ElectroCo in `src/billers/registry.py:9` and resolves
+it from `src/payments/router.py:28` through the payment service. The adapter
+implements the `BillerGateway` contract in `src/billers/electroco.py:25`.
+The mock is included in Compose. These are implementation facts; this report
+does not claim a fresh integration run.
 
-- The adapter default secret is a development value. Production must inject a managed secret and rotate it; never deploy the mock credential.
-- The payment adapter contract has `send` and `get_status`, but no typed bill-inquiry operation, although the mock exposes `/bills/{meter}`. Customer bill inquiry is not demonstrated by this adapter contract.
-- The mock stores paid references in process memory, so it is suitable for local integration exercises, not durable biller-side idempotency.
-- The load diagnosis' ElectroCo-only profile used meter `1001`; Payments rejected its four-character input because the schema requires at least five characters. All 6,000 requests returned 422 and created no payments. That run is invalid as throughput evidence; correct the profile and rerun.
-- Real-provider interoperability, secret management, retries against a live ElectroCo endpoint, and throughput remain unverified.
+## HC-8 and automated evidence
 
-## Sources
+The brief's HC-8 requires adding a new biller using only a new integration and
+configuration, with existing modules unchanged. Related tests currently found
+by source search are:
 
-Code: `src/billers/electroco.py`, `src/billers/gateway.py`, `src/billers/registry.py`, `mock_billers/electroco.py`, `docker-compose.yml`. Tests: `tests/test_electroco_adapter.py` and `tests/test_biller_payment_integration.py`. Change history: `767f71a`, `528261b`, and `4a8586e`. Load evidence: `docs/nfr-results.md`.
+- `tests/test_biller_payment_integration.py:77` checks that the default
+  resolver selects the real adapters.
+- `tests/test_biller_payment_integration.py:85` covers an ElectroCo v2
+  successful payment with fees and agent commission.
+- `tests/test_biller_payment_integration.py:128` covers refusal/refund.
+- `tests/test_biller_payment_integration.py:165` covers a timeout retaining
+  funds in Unknown.
+
+These tests cover adapter selection and payment outcomes. No automated test
+was found that adds a new biller and asserts that the diff is limited to the
+integration/configuration/tests paths. Record HC-8 as **Missing** until such
+an acceptance check is added and run; no test was run while preparing this
+report.
+
+## Protocol and implementation summary
+
+The ElectroCo adapter is a REST/JSON `BillerGateway`. The implementation sends
+API version 2, signs the request method, path, and exact body using
+HMAC-SHA256, converts EGP decimal amounts to integer piasters, and maps
+responses to success, definite refusal, or inconclusive status. The mock
+validates the signature and version and stores payment references in memory.
+References: `src/billers/electroco.py`, `src/billers/gateway.py`,
+`mock_billers/electroco.py`, and `tests/test_electroco_adapter.py`.
+
+## Limitations
+
+- The adapter's development secret must not be used for production; production
+  deployment needs managed secret injection and rotation.
+- The adapter contract has send/status operations; bill inquiry exposed by the
+  mock is not shown as a typed payment-gateway operation.
+- The mock's in-memory paid-reference store is not durable provider-side
+  idempotency.
+- A previous ElectroCo load profile sent meter `1001`, which the payment
+  schema rejects because it requires at least five digits. Its 6,000 HTTP 422
+  responses created no payments and are not throughput evidence.
+- Real-provider interoperability and a fresh controlled ElectroCo v2 change
+  experiment remain unverified.
