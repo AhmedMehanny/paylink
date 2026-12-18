@@ -66,9 +66,8 @@ from src.payments.exceptions import (
     InvalidPaymentTransitionError,
     PaymentNotFoundError,
 )
-from src.payments.models import Payment
+from src.payments.models import Payment, apply_transition, get_state
 from src.payments.models import PaymentStatus as S
-from src.payments.models import apply_transition, get_state
 from src.payments.schemas import PaymentCreate
 
 
@@ -424,11 +423,12 @@ def test_retry_fails_and_refunds_when_biller_reports_failure(
     }
 
 
+
 def test_retry_timeout_keeps_payment_unknown_and_reschedules(
     db,
     make_customer,
 ):
-    customer, payment = make_unknown_payment(db, make_customer)
+    customer, _payment = make_unknown_payment(db, make_customer)
 
     gateway = ReconciliationGateway(BillerTimeoutError("status timed out"))
 
