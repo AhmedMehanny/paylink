@@ -16,7 +16,7 @@ This file records observed measurements only. A scenario remains **Pending** unt
 | --- | --- | --- |
 | Idempotency | 50 concurrent identical requests using one key; verify one payment and one linked debit. | **Passed:** all 50 returned HTTP 201 and payment ID 8; one idempotency row, one payment row, one debit of `12.50`. Elapsed `1.45s`; response p50 `648.44ms`. Run `32c5034f4399`. |
 | Biller outage | ElectroCo silent; send 50 AquaCo, 50 TopUpNet, and 5 ElectroCo payments. | **Observed:** 105/105 returned HTTP 201, no request exceptions. Final states: AquaCo 50 `COMPLETED` (`625.00` total), TopUpNet 50 `COMPLETED` (`550.00`), ElectroCo 5 `UNKNOWN` (`62.50`). Total elapsed `19.68s`. Run `c99035997363`. Timings below. |
-| Audit consistency | Query live PostgreSQL for audit tables and list ledger tables. | **Missing:** `audit_tables: []`; ledger tables are `agent_ledger_entries` and `ledger_entries`. A ledger-to-audit comparison is impossible because no audit table exists. |
+| Audit consistency | Compare source ledger, commission, and hold rows with audit references; verify PostgreSQL append-only trigger. | **Partial:** migration `f914ac2d7b60` is current head and `audit_logs` exists. The database has 2,262 ledger rows and 1,028 holds from before the migration, with zero audit references for those historical rows. A new customer run (`cea4d14abcfd`) had 2 ledger rows + 1 hold and 3 matching audit rows (`PASS`, missing 0). PostgreSQL rejected both a no-op UPDATE and DELETE with `audit_logs are append-only`. |
 | Load | Locust, 100 users, 1-second pacing, 60-second run window. | **Target missed:** 813 requests, 0 failures, final aggregate `12.54 req/s`. Average latency `7,670ms`, median `7,400ms`, p95 `10,000ms`, max `22,162ms`. 100 users spawned. All 813 payments completed; each had exactly one debit. Opening funds `120000.00`; closing aggregate available balance `117154.50`, matching `120000.00 - 2845.50` in ledger. Run `9bee35fdc016`. |
 
 ### Outage timings
@@ -78,6 +78,30 @@ docker compose down
 
 Do not use `-v`.
 
-## Auditability gap evidence
+## Audit log implementation and live verification
 
-`docs/architecture-quality.md` lines 35-37 marks NFR-5 as unmet and states that the audit record model and test are absent. `docs/reconciliation.md` lines 82-84 also states that no audit-log model exists. The `audit` command checks the live database catalog for tables containing `audit` and lists the ledger tables; until that real query is run, no database-specific result is claimed here.
+The audit module adds SQLAlchemy insert listeners for `LedgerEntry`,
+`AgentLedgerEntry`, and `Hold`. The listener inserts its audit row through the
+same database connection and transaction as the movement. Reconciliation
+reviews are appended in the review transaction. PostgreSQL migrations install
+a trigger that rejects `UPDATE` and `DELETE`; ORM listeners reject those
+operations in SQLite tests. Request actor identifiers are currently supplied
+by request data or inferred from the payment/customer, because this API has no
+authentication or authorization.
+
+`tests/test_audit.py` checks a ledger entry's audit row, update/delete refusal,
+rollback atomicity, and ledger-to-audit counts scoped to one customer. The
+`scripts/nfr_experiments.py audit` mode compares ledger, agent-ledger, and hold
+row counts against their audit references. Historical movements created before
+this migration are not backfilled and will be reported as missing by an
+unscoped check.
+
+**Compose verification:** The user-provided `docker compose up --build -d`
+output shows all eight services started, all healthchecked services healthy,
+the `migrate` service exited successfully, and the app healthy. `alembic current`
+reported `f914ac2d7b60 (head)`. Unscoped audit comparison returned 2,262
+ledger entries, 1,028 holds, zero audit rows, and `MISMATCH`; these are
+pre-migration movements and are not backfilled. The scoped fresh-customer check
+returned 2 ledger entries + 1 hold and 3 corresponding audit records with
+`missing_count: 0` and `result: PASS`. Direct PostgreSQL UPDATE and DELETE
+attempts both returned exit code 1 and `ERROR: audit_logs are append-only`.

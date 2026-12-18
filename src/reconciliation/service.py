@@ -8,6 +8,8 @@ from io import StringIO
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from src.audit import service as audit_service
+from src.audit.context import current_actor
 from src.events.outbox import add_event
 from src.payments import service as payment_service
 from src.payments.models import Payment, PaymentStatus
@@ -321,6 +323,23 @@ def review_reconciliation_item(
     item.reviewed_by = request.reviewer
     item.reviewed_reason = request.reason
     item.reviewed_at = datetime.now(UTC)
+    actor = current_actor()
+    payment = db.get(Payment, item.payment_id) if item.payment_id is not None else None
+    audit_service.record_action(
+        db,
+        actor_type=actor.actor_type if actor else "support",
+        actor_id=actor.actor_id if actor else request.reviewer,
+        action="reconciliation.item.reviewed",
+        reason=request.reason,
+        account_id=payment.customer_id if payment else None,
+        payment_id=item.payment_id,
+        details={
+            "item_id": item.id,
+            "old_review_status": ReviewStatus.OPEN.value,
+            "new_review_status": ReviewStatus.REVIEWED.value,
+            "reviewer": request.reviewer,
+        },
+    )
     db.commit()
     db.refresh(item)
     return item

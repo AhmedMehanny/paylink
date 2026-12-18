@@ -79,8 +79,10 @@ timestamp. Returns HTTP 404 for an unknown item ID.
 ## Current limitations
 
 The API has no authentication or authorization. The `reviewer` value is
-provided by the caller and is not independently verified. There is no audit-log
-module, so reviews are stored on the reconciliation item but are not copied to
-a separate audit trail. Payments do not store a biller identity; reconciliation
-therefore matches by `external_reference` only, while `biller` is the label
-provided with the settlement upload.
+provided by the caller and is not independently verified. A successful review
+now appends an `audit_logs` row in the same transaction, including the supplied
+reviewer, reason, timestamp, and old/new review status. The actor identity is
+therefore recorded but remains caller-asserted until authentication is added.
+Payments do not store a biller identity; reconciliation therefore matches by
+`external_reference` only, while `biller` is the label provided with the
+settlement upload.

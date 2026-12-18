@@ -8,6 +8,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import select
 
 from src.accounts.models import Hold, HoldStatus, LedgerEntry, LedgerEntryType
+from src.audit.models import AuditLog
 from src.billers.gateway import FakeBillerGateway
 from src.fees import FeeCalculator
 from src.payments import service as payment_service
@@ -587,7 +588,7 @@ def test_unknown_settlement_report_returns_404(client):
     assert response.status_code == 404
 
 
-def test_review_requires_reason_and_persists_review(client):
+def test_review_requires_reason_and_persists_review(client, test_db):
     upload = _upload_csv(client)
     settlement_id = upload.json()["settlement_id"]
     report = client.get(
@@ -609,6 +610,18 @@ def test_review_requires_reason_and_persists_review(client):
     assert reviewed.json()["review_status"] == "REVIEWED"
     assert reviewed.json()["reviewed_by"] == "support-1"
     assert reviewed.json()["reviewed_reason"] == "Checked biller file"
+    with test_db() as db:
+        audit = db.scalar(
+            select(AuditLog).where(
+                AuditLog.action == "reconciliation.item.reviewed"
+            )
+        )
+        assert audit is not None
+        assert audit.actor_type == "support"
+        assert audit.actor_id == "support-1"
+        assert audit.reason == "Checked biller file"
+        assert '"old_review_status": "OPEN"' in audit.details
+        assert '"new_review_status": "REVIEWED"' in audit.details
 
 
 def test_reconciliation_migration_is_single_head_after_notifications():
