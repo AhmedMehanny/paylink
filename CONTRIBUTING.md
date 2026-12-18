@@ -10,25 +10,25 @@ GitHub does not enforce the protection technically.
 2. Before starting a task, update local `main`, then create the task branch:
 
    ```bash
-   git checkout main
-   git pull
-   git checkout -b docs/short-task-name
+   git switch main
+   git pull --ff-only origin main
+   git switch -c docs/short-task-name
    ```
 
 3. Use lowercase branch names with dashes and no spaces. Prefix them with
    `feature/`, `docs/`, `fix/`, or `chore/`.
-4. Never push directly to `main`. Make small commits with clear messages, such
-   as `feat: add wallet ledger entity`. If AI wrote more than half of the
-   change, name the tool in the commit message, for example `(Codex)`.
+4. Never push directly to `main`. Make small commits with clear, conventional
+   messages, such as `feat: add wallet ledger entity`. Record AI assistance and
+   the tool used in `docs/prompt-log.md`; keep commit subjects focused on the
+   change.
 5. Merge an approved PR with **Create a merge commit**. Do not squash: Phase 2
    uses commit history as TDD evidence.
 
 ## Pull requests
 
 - Keep each PR small and focused on its Issue. Link it with `Closes #...`.
-- The author fills in the PR template, chooses a teammate reviewer, and sends
-  them the link. There is no committed PR template in this repository today;
-  until one is added, put the template sections in the PR description.
+- The author fills in `.github/pull_request_template.md`, chooses a teammate
+  reviewer, and sends them the link.
 - At least one teammate must approve and CI must be green before merge. The
   PR author merges after approval, with no unresolved review comments.
 - Reviewers respond within 24 hours. Authors answer review comments within
@@ -55,7 +55,8 @@ GitHub does not enforce the protection technically.
   an AI tool.
 - Understand every line you commit. Run and test AI-generated code before
   trusting it.
-- If AI wrote more than half of a change, name the tool in the commit message.
+- If AI wrote more than half of a change, disclose the assistance in the
+  project's prompt log and follow the course's attribution rules.
 - Log prompts and outcomes honestly in `docs/prompt-log.md`, including wrong,
   rejected, and corrected suggestions and why they were rejected or fixed.
 
