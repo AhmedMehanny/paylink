@@ -1,26 +1,107 @@
 # Design patterns catalogue
 
-This catalogue names patterns visible in the current source tree and explains where they help and what to watch. References use repository paths so reviewers can verify each entry.
+The course brief asks for at least five patterns applied to real problems. The
+catalogue below identifies five patterns visible in the current `main` source
+tree. The before-code excerpts, original AI prompts/answers, and the author's
+critique must come from the real work history; they are marked for the author
+where that evidence is not present in the repository. Do not reconstruct or
+invent it.
 
-| Pattern | Where it appears | How PayLink uses it | Benefit and limitation |
-| --- | --- | --- | --- |
-| Adapter | `src/billers/gateway.py`, `src/billers/electroco.py`, `src/billers/aquaco.py`, `src/billers/topupnet.py` | Each provider translates PayLink's `BillerGateway.send` / `get_status` contract into its own HTTP or callback protocol. | Provider-specific details stay behind a shared contract. All adapters still make synchronous network calls in payment processing. |
-| Strategy | `src/fees/rules.py` | `FixedFee`, `PercentageFee`, and `TieredFee` implement interchangeable fee calculations; `Promotion` can waive a configured biller's fee for inclusive Cairo dates. | Fee behavior can vary by configuration without branching through payment orchestration. Validate configuration and preserve Decimal rounding. |
-| Simple factory | `src/fees/rules.py:rule_from_config` | Reads a rule type and builds the matching fee strategy. | Centralizes construction; it is a small factory function, not a separate GoF Factory Method hierarchy. |
-| Registry / factory with cache | `src/billers/registry.py:get_gateway` | Maps biller names to environment-configured constructors and caches resolved gateways. | Adds provider wiring in one place. Cache invalidation and runtime configuration changes need deliberate handling. |
-| Chain of Responsibility | `src/payments/service.py:FraudCheck`, `build_default_chain` | Amount range, daily limit, and velocity checks run in sequence and reject the request when a check raises. | Keeps checks composable and ordered. The current chain stops at the first rejection; order and shared transaction context matter. |
-| State | `src/payments/models.py:PaymentState`, `apply_transition` | State objects declare permitted next statuses; `apply_transition` validates and applies payment transitions. | Makes illegal lifecycle transitions explicit. Status classes currently hold transition rules, while persistence and side effects remain in services. |
-| Observer / persistence hooks | `src/audit/listeners.py` | SQLAlchemy `after_insert` listeners append audit records for ledger entries, agent ledger entries, and holds in the same database connection/transaction. | Captures audit rows with financial writes atomically. ORM hooks do not cover writes that bypass SQLAlchemy; actor attribution also depends on request context. |
-| Dependency injection | `src/payments/router.py`, `src/payments/service.py` | FastAPI dependencies provide the gateway resolver and fee calculator to the payment route; the service accepts them as arguments. | Lets the orchestration use replaceable collaborators in tests and at runtime without owning their construction. |
-| Transactional outbox (messaging pattern) | `src/events/outbox.py`, `src/events/publisher.py`, `src/events/relay.py` | Domain work records events in PostgreSQL and a relay publishes them to RabbitMQ. | Avoids committing domain state without also persisting the event for delivery. It introduces retries, duplicate delivery, and eventual-consistency concerns; consumers must be idempotent. |
+## Adapter
 
-## Pattern boundaries
+- **Problem:** ElectroCo, AquaCo, and TopUpNet use different wire protocols and
+  response semantics, while payment orchestration needs one send/status
+  contract.
+- **Code before the change:** `TO FILL BY AUTHOR` - recover the actual
+  pre-adapter implementation from the relevant Git commit. Do not paraphrase
+  an imagined version.
+- **AI refactoring prompt and answer:** `TO FILL BY AUTHOR` - paste the real
+  prompt and a two-line summary from the prompt history.
+- **Author critique:** `TO FILL BY AUTHOR` - explain which suggestion was
+  rejected or changed, and why.
+- **Final code:** `src/billers/gateway.py:25` defines `BillerGateway`;
+  `src/billers/electroco.py:25` implements it for ElectroCo. The resolver is
+  `src/billers/registry.py:6`.
+- **Code review observation:** The abstraction localizes provider contracts,
+  but adapter calls are synchronous in the payment request path.
 
-These patterns support a modular monolith; they do not make the modules independent services. Payment, wallet, audit, and outbox records share a database transaction. Biller and notification provider calls cross process boundaries, while several module services still import repositories or models directly. Keep money-changing side effects inside the existing transaction boundaries and preserve idempotency when adding a handler or consumer.
+## Strategy
 
-## Review checklist for new patterns
+- **Problem:** Fee rules differ by biller and must support fixed, percentage,
+  and tiered calculations without embedding each formula in payment
+  orchestration.
+- **Code before the change:** `TO FILL BY AUTHOR` - recover the actual earlier
+  fee implementation from Git history.
+- **AI refactoring prompt and answer:** `TO FILL BY AUTHOR` - paste the real
+  prompt and response summary.
+- **Author critique:** `TO FILL BY AUTHOR` - describe the concrete review and
+  the final decision.
+- **Final code:** `src/fees/rules.py:18` (`FixedFee`), `:25`
+  (`PercentageFee`), and `:34` (`TieredFee`) implement alternative rules;
+  `src/fees/calculator.py:35` selects and applies a configured rule.
+- **Code review observation:** Decimal-safe money helpers are important at
+  strategy boundaries; rule configuration must be validated before use.
 
-- Point to the interface, concrete implementation, and construction or dispatch path.
-- State which invariant the pattern protects and which responsibility remains elsewhere.
-- For financial behavior, identify the transaction, idempotency key, retry behavior, and audit record.
-- Add a new abstraction only when it replaces real variation or isolates a changing dependency.
+## Simple factory
+
+- **Problem:** Configuration needs to select a fee-rule implementation in one
+  place so callers do not construct rule classes themselves.
+- **Code before the change:** `TO FILL BY AUTHOR` - recover the actual
+  pre-factory code from Git history.
+- **AI refactoring prompt and answer:** `TO FILL BY AUTHOR` - enter the exact
+  author prompt and a faithful short answer summary.
+- **Author critique:** `TO FILL BY AUTHOR` - record the author's critique of
+  that answer; this is not inferred from the final code.
+- **Final code:** `src/fees/rules.py:58` contains `rule_from_config`, a simple
+  factory function. It is not a separate GoF Factory Method class hierarchy.
+- **Code review observation:** Keeping validation and construction together
+  avoids silently accepting unknown rule types; callers still need to handle
+  invalid configuration errors.
+
+## Chain of Responsibility
+
+- **Problem:** Fraud checks are independent rejection rules and should run in
+  an explicit order against a shared payment context.
+- **Code before the change:** `TO FILL BY AUTHOR` - recover the real earlier
+  check flow from the repository history.
+- **AI refactoring prompt and answer:** `TO FILL BY AUTHOR` - include the real
+  prompt and response summary.
+- **Author critique:** `TO FILL BY AUTHOR` - state the real critique and any
+  correction made after review.
+- **Final code:** `src/payments/service.py:84` defines `FraudCheck`;
+  `src/payments/service.py:172` builds and links the default chain.
+- **Code review observation:** The checks short-circuit on rejection, so the
+  configured order affects behavior. Verify the final chain order against the
+  team's recorded decision before submission.
+
+## Observer (SQLAlchemy persistence events)
+
+- **Problem:** Every supported ledger/hold insertion needs an audit record
+  written in the same transaction without scattering audit calls across each
+  caller.
+- **Code before the change:** `TO FILL BY AUTHOR` - recover the actual earlier
+  write path from Git history.
+- **AI refactoring prompt and answer:** `TO FILL BY AUTHOR` - paste the actual
+  prompt and a short, faithful summary of its answer.
+- **Author critique:** `TO FILL BY AUTHOR` - explain what the author accepted,
+  rejected, or changed and why.
+- **Final code:** `src/audit/listeners.py:63` listens for ledger inserts;
+  `:109` for agent-ledger inserts; and `:147` for hold inserts.
+- **Code review observation:** The listener keeps the audit insert in the same
+  transaction. It only observes writes through the registered SQLAlchemy
+  events; other write paths need separate coverage. Actor attribution also
+  depends on request context and is not authenticated by this API.
+
+## Repository folder mapping
+
+| Pattern | Repository folders / files |
+| --- | --- |
+| Adapter | `src/billers/`, `src/payments/gateways.py` |
+| Strategy | `src/fees/rules.py`, `src/fees/calculator.py` |
+| Simple factory | `src/fees/rules.py` |
+| Chain of Responsibility | `src/payments/service.py` |
+| Observer | `src/audit/listeners.py`, `src/audit/context.py` |
+
+The code review observations above are implementation analysis, not a substitute
+for the author's required prompt history and critique. Complete every author
+field using source material before treating this as the final pattern evidence.
