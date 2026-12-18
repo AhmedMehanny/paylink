@@ -78,6 +78,26 @@ docker compose down
 
 Do not use `-v`.
 
-## Auditability gap evidence
+## Audit log implementation and live verification
 
-`docs/architecture-quality.md` lines 35-37 marks NFR-5 as unmet and states that the audit record model and test are absent. `docs/reconciliation.md` lines 82-84 also states that no audit-log model exists. The `audit` command checks the live database catalog for tables containing `audit` and lists the ledger tables; until that real query is run, no database-specific result is claimed here.
+The audit module adds SQLAlchemy insert listeners for `LedgerEntry`,
+`AgentLedgerEntry`, and `Hold`. The listener inserts its audit row through the
+same database connection and transaction as the movement. Reconciliation
+reviews are appended in the review transaction. PostgreSQL migrations install
+a trigger that rejects `UPDATE` and `DELETE`; ORM listeners reject those
+operations in SQLite tests. Request actor identifiers are currently supplied
+by request data or inferred from the payment/customer, because this API has no
+authentication or authorization.
+
+`tests/test_audit.py` checks a ledger entry's audit row, update/delete refusal,
+rollback atomicity, and ledger-to-audit counts scoped to one customer. The
+`scripts/nfr_experiments.py audit` mode compares ledger, agent-ledger, and hold
+row counts against their audit references. Historical movements created before
+this migration are not backfilled and will be reported as missing by an
+unscoped check.
+
+**Compose verification status:** Not run after adding the audit migration.
+Start the stack and run `docker compose up --build -d`, then
+`.\.venv\Scripts\python.exe scripts\nfr_experiments.py audit`. Preserve the
+actual output here after the database migration, PostgreSQL append-only trigger,
+and consistency result have been checked; no live result is claimed yet.

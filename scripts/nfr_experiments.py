@@ -345,20 +345,98 @@ def audit_check(customer_ids_file: Path | None = None) -> dict[str, Any]:
         "AND table_name IN ('ledger_entries','agent_ledger_entries') "
         "ORDER BY table_name"
     )
-    customer_count = 0
+    customer_ids = None
     if customer_ids_file:
         with customer_ids_file.open(newline="", encoding="utf-8") as stream:
-            customer_count = max(sum(1 for _ in csv.DictReader(stream)), 0)
-    return {
+            customer_ids = [
+                int(row["customer_id"]) for row in csv.DictReader(stream)
+            ]
+    result = {
         "audit_tables": [row["table_name"] for row in tables],
         "ledger_tables": [row["table_name"] for row in models],
-        "customer_count_checked": customer_count,
-        "result": (
-            "MISSING: no audit table exists; ledger-to-audit matching cannot be performed"
-            if not tables
-            else "AUDIT TABLES FOUND: implement row-level comparison before claiming consistency"
-        ),
+        "customer_count_checked": len(customer_ids) if customer_ids else None,
     }
+    if not tables:
+        result["result"] = (
+            "MISSING: no audit table exists; ledger-to-audit matching cannot be performed"
+        )
+        return result
+
+    parameters: dict[str, Any] = {}
+    if customer_ids is not None:
+        parameters["customer_ids"] = customer_ids
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    try:
+        with engine.connect() as connection:
+            ledger_filter = (
+                " WHERE wallet_id IN (SELECT id FROM wallets WHERE customer_id IN :customer_ids)"
+                if customer_ids is not None else ""
+            )
+            payment_filter = (
+                " WHERE customer_id IN :customer_ids"
+                if customer_ids is not None else ""
+            )
+            query_parameters = dict(parameters)
+
+            def count(sql: str) -> int:
+                statement = text(sql)
+                if customer_ids is not None:
+                    statement = statement.bindparams(
+                        bindparam("customer_ids", expanding=True)
+                    )
+                return int(
+                    connection.execute(statement, query_parameters).scalar_one()
+                )
+
+            counts = {
+                "ledger_entries": count(
+                    "SELECT COUNT(*) FROM ledger_entries" + ledger_filter
+                ),
+                "audited_ledger_entries": count(
+                    "SELECT COUNT(*) FROM audit_logs WHERE ledger_entry_id IS NOT NULL"
+                    + (" AND ledger_entry_id IN (SELECT le.id FROM ledger_entries le "
+                       "JOIN wallets w ON w.id=le.wallet_id WHERE w.customer_id IN :customer_ids)"
+                       if customer_ids is not None else "")
+                ),
+                "agent_ledger_entries": count(
+                    "SELECT COUNT(*) FROM agent_ledger_entries WHERE payment_id IN "
+                    "(SELECT id FROM payments" + payment_filter + ")"
+                ),
+                "audited_agent_ledger_entries": count(
+                    "SELECT COUNT(*) FROM audit_logs WHERE agent_ledger_entry_id IS NOT NULL"
+                    + (" AND agent_ledger_entry_id IN (SELECT ale.id FROM agent_ledger_entries ale "
+                       "JOIN payments p ON p.id=ale.payment_id WHERE p.customer_id IN :customer_ids)"
+                       if customer_ids is not None else "")
+                ),
+                "holds": count(
+                    "SELECT COUNT(*) FROM holds" + ledger_filter
+                ),
+                "audited_holds": count(
+                    "SELECT COUNT(*) FROM audit_logs WHERE hold_created_id IS NOT NULL"
+                    + (" AND hold_created_id IN (SELECT h.id FROM holds h "
+                       "JOIN wallets w ON w.id=h.wallet_id WHERE w.customer_id IN :customer_ids)"
+                       if customer_ids is not None else "")
+                ),
+            }
+    finally:
+        engine.dispose()
+    result["counts"] = counts
+    source_count = sum(
+        counts[key] for key in ("ledger_entries", "agent_ledger_entries", "holds")
+    )
+    audit_count = sum(
+        counts[key]
+        for key in (
+            "audited_ledger_entries",
+            "audited_agent_ledger_entries",
+            "audited_holds",
+        )
+    )
+    result["source_count"] = source_count
+    result["audit_count"] = audit_count
+    result["missing_count"] = source_count - audit_count
+    result["result"] = "PASS" if source_count == audit_count else "MISMATCH"
+    return result
 
 
 def verify_load(run_id: str, customer_ids_file: Path) -> dict[str, Any]:
