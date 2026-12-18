@@ -1,3 +1,4 @@
+
 class CustomerAlreadyExistsError(Exception):
     pass
 

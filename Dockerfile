@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir --default-timeout=100 --retries 10 -r requirement
 
 
 COPY src/ ./src/
+COPY mock_billers/ ./mock_billers/
 COPY migrations/ ./migrations/
 COPY alembic.ini .
 

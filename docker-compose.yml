@@ -15,6 +15,12 @@ services:
 
   db:
     image: postgres:16
+    command:
+      [
+        "postgres",
+        "-c",
+        "max_connections=${PAYLINK_POSTGRES_MAX_CONNECTIONS:-100}",
+      ]
     environment:
       POSTGRES_USER: paylink
       POSTGRES_PASSWORD: paylink_dev
@@ -29,15 +35,86 @@ services:
       timeout: 5s
       retries: 5
 
+  electroco-mock:
+    build: .
+    command: ["uvicorn", "mock_billers.electroco:app", "--host", "0.0.0.0", "--port", "9001"]
+    environment:
+      ELECTROCO_API_SECRET: development-electroco-secret
+    ports:
+      - "9001:9001"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:9001/health')",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  aquaco-mock:
+    build: .
+    command: ["uvicorn", "mock_billers.aquaco:app", "--host", "0.0.0.0", "--port", "9002"]
+    ports:
+      - "9002:9002"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:9002/health')",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  topupnet-mock:
+    build: .
+    command: ["uvicorn", "mock_billers.topupnet:app", "--host", "0.0.0.0", "--port", "9003"]
+    ports:
+      - "9003:9003"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:9003/health')",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   app:
     build: .
+    command:
+      [
+        "sh",
+        "-c",
+        "exec uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers $${PAYLINK_UVICORN_WORKERS:-1}",
+      ]
     ports:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+      ELECTROCO_BASE_URL: http://electroco-mock:9001
+      ELECTROCO_API_SECRET: development-electroco-secret
+      AQUACO_BASE_URL: http://aquaco-mock:9002
+      TOPUPNET_BASE_URL: http://topupnet-mock:9003
+      TOPUPNET_CALLBACK_URL: http://app:8000/payments/topupnet/callback
+      PAYLINK_UVICORN_WORKERS: ${PAYLINK_UVICORN_WORKERS:-1}
     depends_on:
       migrate:
         condition: service_completed_successfully
+      electroco-mock:
+        condition: service_healthy
+      aquaco-mock:
+        condition: service_healthy
+      topupnet-mock:
+        condition: service_healthy
     healthcheck:
       test:
         [

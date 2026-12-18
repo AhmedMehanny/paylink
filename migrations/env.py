@@ -9,6 +9,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from src.accounts import models as accounts_models  # noqa: F401
+from src.audit import models as audit_models  # noqa: F401
 from src.events import models as events_models  # noqa: F401
 from src.notifications import models as notifications_models  # noqa: F401
 from src.payments import models as payments_models  # noqa: F401
