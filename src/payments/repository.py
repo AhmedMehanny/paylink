@@ -1,4 +1,3 @@
-
 from datetime import datetime
 from decimal import Decimal
 
@@ -12,7 +11,7 @@ from src.payments.models import (
     PaymentStatus,
 )
 
-# Statuses whose money counts against the daily limit
+# Statuses whose bill amount counts against the daily limit (fees excluded)
 _COUNTED = (
     PaymentStatus.FUNDS_HELD,
     PaymentStatus.SENT_TO_BILLER,
@@ -119,7 +118,7 @@ def sum_spent_since(
     exclude_payment_id: int,
 ) -> Decimal:
     total = db.scalar(
-        select(func.coalesce(func.sum(Payment.total_amount), 0)).where(
+        select(func.coalesce(func.sum(Payment.bill_amount), 0)).where(
             Payment.wallet_id == wallet_id,
             Payment.created_at >= since,
             Payment.status.in_(_COUNTED),
@@ -185,4 +184,3 @@ def get_stale_sent_payments(
         .order_by(PaymentEvent.created_at)
         .limit(limit)
     ).all()
-
