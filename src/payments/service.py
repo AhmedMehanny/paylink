@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -41,7 +42,7 @@ from src.payments.schemas import PaymentCreate
 # Business rules
 # --------------------------------------------------
 
-MIN_PAYMENT = Decimal("1.00")
+MIN_PAYMENT = Decimal("5.00")
 MAX_PAYMENT = Decimal("10000.00")
 
 DAILY_LIMITS = {
@@ -52,8 +53,12 @@ DAILY_LIMITS = {
 VELOCITY_MAX_PAYMENTS = 5
 VELOCITY_WINDOW_SECONDS = 60
 
-MAX_RETRIES = 5
-RETRY_BASE_SECONDS = 30
+# Retry schedule for Unknown payments: 3 attempts, after 1, 5 and 15 minutes.
+RETRY_DELAYS_SECONDS = (60, 300, 900)
+MAX_RETRIES = len(RETRY_DELAYS_SECONDS)
+
+# The daily limit resets at midnight Cairo time.
+BUSINESS_TZ = ZoneInfo("Africa/Cairo")
 
 SENT_TO_BILLER_TIMEOUT_SECONDS = 120
 
@@ -96,6 +101,16 @@ class FraudCheck(ABC):
         ...
 
 
+class BlockedWalletCheck(FraudCheck):
+
+    def check(self, ctx: FraudContext) -> None:
+        if ctx.wallet.status == WalletStatus.BLOCKED:
+            raise PaymentRejectedError(
+                "WALLET_BLOCKED",
+                "Blocked wallet cannot make payments",
+            )
+
+
 class AmountRangeCheck(FraudCheck):
 
     def check(self, ctx: FraudContext) -> None:
@@ -111,12 +126,14 @@ class DailyLimitCheck(FraudCheck):
     def check(self, ctx: FraudContext) -> None:
         limit = DAILY_LIMITS[ctx.wallet.tier]
 
-        day_start = ctx.now.replace(
+        # Start of the current day in Cairo, converted back to UTC.
+        local_now = ctx.now.astimezone(BUSINESS_TZ)
+        day_start = local_now.replace(
             hour=0,
             minute=0,
             second=0,
             microsecond=0,
-        )
+        ).astimezone(UTC)
 
         spent = repository.sum_spent_since(
             ctx.db,
@@ -125,7 +142,8 @@ class DailyLimitCheck(FraudCheck):
             ctx.payment_id,
         )
 
-        if spent + ctx.amount > limit:
+        # The limit counts the bill amount only, fees are excluded.
+        if spent + ctx.bill_amount > limit:
             raise PaymentRejectedError(
                 "DAILY_LIMIT_EXCEEDED",
                 f"Daily spending limit of {limit} exceeded",
@@ -152,8 +170,13 @@ class VelocityCheck(FraudCheck):
 
 
 def build_default_chain() -> FraudCheck:
-    head = AmountRangeCheck()
-    head.set_next(DailyLimitCheck()).set_next(VelocityCheck())
+    # Order: blocked wallet, per-operation limit, velocity, daily limit.
+    head = BlockedWalletCheck()
+    (
+        head.set_next(AmountRangeCheck())
+        .set_next(VelocityCheck())
+        .set_next(DailyLimitCheck())
+    )
     return head
 
 
@@ -526,6 +549,8 @@ def _complete(db, payment) -> Payment:
 
 def _fail(db, payment, error_code, message) -> Payment:
     try:
+        payment.next_retry_at = None
+
         accounts_service.release_wallet_hold(
             db,
             payment.hold_id,
@@ -648,11 +673,11 @@ def _mark_unknown(db, payment, reason: str, now=None) -> Payment:
 
 def _schedule_next_retry(payment: Payment, now: datetime) -> None:
 
-    if payment.retry_count >= MAX_RETRIES:
+    if payment.retry_count >= len(RETRY_DELAYS_SECONDS):
         payment.next_retry_at = None
         return
 
-    delay = RETRY_BASE_SECONDS * (2 ** payment.retry_count)
+    delay = RETRY_DELAYS_SECONDS[payment.retry_count]
 
     payment.next_retry_at = now + timedelta(seconds=delay)
 
