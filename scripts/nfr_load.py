@@ -12,7 +12,7 @@ from locust import HttpUser, constant_pacing, task
 CUSTOMER_FILE = Path(os.getenv("NFR_CUSTOMERS_FILE", "tmp/nfr-load-customers.csv"))
 RUN_ID = os.getenv("NFR_RUN_ID", "")
 NFR_BILLER = os.getenv("NFR_BILLER", "AquaCo")
-SUBSCRIBERS = {"AquaCo": "10002", "ElectroCo": "1001"}
+SUBSCRIBERS = {"AquaCo": "10002"}
 _customer_ids: list[int] = []
 _next_block = 0
 _block_lock = threading.Lock()
@@ -25,7 +25,7 @@ with CUSTOMER_FILE.open(newline="", encoding="utf-8") as customer_stream:
 if not RUN_ID:
     raise RuntimeError("Set NFR_RUN_ID to the run_id printed by prepare-load")
 if NFR_BILLER not in SUBSCRIBERS:
-    raise RuntimeError("NFR_BILLER must be AquaCo or ElectroCo")
+    raise RuntimeError("NFR_BILLER must be AquaCo")
 if len(_customer_ids) < 1200 or len(_customer_ids) % 12:
     raise RuntimeError("Prepare at least 1200 customers in groups of 12")
 

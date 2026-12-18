@@ -15,6 +15,12 @@ services:
 
   db:
     image: postgres:16
+    command:
+      [
+        "postgres",
+        "-c",
+        "max_connections=${PAYLINK_POSTGRES_MAX_CONNECTIONS:-100}",
+      ]
     environment:
       POSTGRES_USER: paylink
       POSTGRES_PASSWORD: paylink_dev

@@ -4,11 +4,11 @@ This file records observed measurements only. A scenario remains **Pending** unt
 
 ## Environment
 
-- Branch: `chore/nfr-measurements`, stacked on `fix/compose-demo-stack` and `fix/reconciliation-migration-test` because those commits repair Compose migrations and the migration-head test.
+- Branch: `chore/load-diagnosis`, stacked on the Compose, reconciliation migration test, NFR measurement, and audit-log branches.
 - API: `http://localhost:8000`
 - Database: Compose PostgreSQL on `localhost:5532/paylink`
-- Load tool: Locust (installed in the repository `.venv`; version to record at run time).
-- No live measurements have been run on this branch yet.
+- Load tool: Locust 2.48.0 in the repository `.venv`.
+- Controlled variants used `PAYLINK_UVICORN_WORKERS` and `PAYLINK_POSTGRES_MAX_CONNECTIONS`; default settings remain one API worker and 100 PostgreSQL connections.
 
 ## Results
 
@@ -17,7 +17,7 @@ This file records observed measurements only. A scenario remains **Pending** unt
 | Idempotency | 50 concurrent identical requests using one key; verify one payment and one linked debit. | **Passed:** all 50 returned HTTP 201 and payment ID 8; one idempotency row, one payment row, one debit of `12.50`. Elapsed `1.45s`; response p50 `648.44ms`. Run `32c5034f4399`. |
 | Biller outage | ElectroCo silent; send 50 AquaCo, 50 TopUpNet, and 5 ElectroCo payments. | **Observed:** 105/105 returned HTTP 201, no request exceptions. Final states: AquaCo 50 `COMPLETED` (`625.00` total), TopUpNet 50 `COMPLETED` (`550.00`), ElectroCo 5 `UNKNOWN` (`62.50`). Total elapsed `19.68s`. Run `c99035997363`. Timings below. |
 | Audit consistency | Compare source ledger, commission, and hold rows with audit references; verify PostgreSQL append-only trigger. | **Partial:** migration `f914ac2d7b60` is current head and `audit_logs` exists. The database has 2,262 ledger rows and 1,028 holds from before the migration, with zero audit references for those historical rows. A new customer run (`cea4d14abcfd`) had 2 ledger rows + 1 hold and 3 matching audit rows (`PASS`, missing 0). PostgreSQL rejected both a no-op UPDATE and DELETE with `audit_logs are append-only`. |
-| Load | Locust, 100 users, 1-second pacing, 60-second run window. | **Target missed:** 813 requests, 0 failures, final aggregate `12.54 req/s`. Average latency `7,670ms`, median `7,400ms`, p95 `10,000ms`, max `22,162ms`. 100 users spawned. All 813 payments completed; each had exactly one debit. Opening funds `120000.00`; closing aggregate available balance `117154.50`, matching `120000.00 - 2845.50` in ledger. Run `9bee35fdc016`. |
+| Load | Locust, 100 users, 1-second pacing, 60-second run window. | **Target missed:** historical run `9bee35fdc016` achieved `12.54 req/s`; the current one-worker controlled baseline achieved `11.28 req/s`; the best valid variant achieved `41.87 req/s` at 8 workers and 200 PostgreSQL connections. Full comparison and balances are below. |
 
 ### Outage timings
 
@@ -32,6 +32,39 @@ Timings are wall-clock response time per API request during concurrent load; the
 ### Load-test ledger calculation
 
 Locust spawned 100 users as configured. The system did not approach the 100 payments/second target: it completed 813 requests with a final measured rate of `12.54 req/s`. The database query found 813 `COMPLETED` payments, 813 final-charge debits, zero payments with a different debit count, `120000.00` in seed credits, `2845.50` in debits, no releases or active holds, and available balance `117154.50`. The script's three balance/debit checks returned true.
+
+### Controlled load diagnosis results
+
+Each run used the same prepared set of 1,200 funded customers, 100 Locust users,
+one-second pacing, and a 60-second window. AquaCo's mock control was set to
+`mode=ok, delay=0` for the controlled variants. The baseline started from the
+newly started mock whose source default delay is zero.
+
+| Variant | Load result | Latency (avg / p50 / p95 / max) | Errors | DB/balance evidence |
+| --- | --- | --- | ---: | --- |
+| 1 worker, Postgres default 100 connections | 737 requests; `11.28 req/s` (`23a3343ec993`) | `8,492 / 8,500 / 12,000 / 15,009 ms` | 0 | 737 Completed, one debit each; available `117,420.50`; all checks PASS. |
+| 4 workers, Postgres default 100 connections | 1,588 requests; `25.63 req/s` (`23a3343ec993-workers4`) | `3,832 / 3,600 / 6,400 / 11,608 ms` | 0 | 1,588 Completed, one debit each; available `111,862.50`; all checks PASS. |
+| 8 workers, Postgres default 100 connections | 1,631 requests; `27.59 req/s` (`23a3343ec993-workers8`) | `3,553 / 3,400 / 5,900 / 9,479 ms` | 52: 41 HTTP 500, 11 HTTP 0 | 1,582 Completed, each with one debit; available `106,325.50`. Ledger checks PASS for persisted payments, but Locust run FAILED. PostgreSQL logs report `sorry, too many clients already`. |
+| 8 workers, Postgres `max_connections=200` | 2,569 requests; `41.87 req/s` (`23a3343ec993-workers8-db200`) | `2,355 / 2,200 / 3,800 / 6,024 ms` | 0 | 2,569 Completed, one debit each; available `97,334.00`; all checks PASS. |
+| ElectroCo-only profile (invalid input) | 6,000 requests; `101.37 req/s` (`23a3343ec993-electroco`) | `169 / 150 / 350 / 470 ms` | 6,000 HTTP 422 | No payment rows; verifier returns `FAIL`. This is validation throughput, not payment throughput. |
+
+During the 8-worker/100-connection run, one `docker stats --no-stream` sample
+showed app `589.10% CPU / 691.9 MiB`, Postgres `194.64% / 356.2 MiB`. The 4-worker
+sample showed app `524.67% / 383.9 MiB` and Postgres `130.43% / 239.5 MiB`.
+These are point-in-time observations.
+
+Worker concurrency materially improved throughput. The default 100-connection
+limit caused real request failures at 8 workers; raising it to 200 removed those
+failures and increased the measured rate to `41.87 req/s`. That is the best
+valid run, still below 100/s. The remaining limit was not isolated to one
+specific query or CPU stage; further profiling and database/application
+optimization would be needed before claiming a path to 100/s.
+
+The ElectroCo experiment exposed a separate integration mismatch: the load
+profile's meter `1001` is four characters, while `PaymentCreate.subscriber_number`
+requires at least five and the ElectroCo mock contains only four-character
+meter keys. All 6,000 requests failed validation; do not count this run as
+successful load.
 
 ## Commands
 
@@ -115,13 +148,23 @@ the synchronous `/payments` FastAPI handler and
 synchronous `httpx.Client` biller adapter, SQLAlchemy's default connection pool
 configuration in `src/shared/database.py`, and an AquaCo mock delay default of
 zero in `mock_billers/common.py`. TopUpNet's separate callback delay defaults to
-one second. These facts identify candidates to measure; they do not establish
-which candidate caused the baseline throughput.
+one second. The API handler calls a synchronous biller gateway before returning;
+one Uvicorn worker materially limited this workload. Eight workers also exceeded
+PostgreSQL's default connection cap in the controlled run.
 
-`scripts/nfr_load.py` now supports the controlled `AquaCo` and `ElectroCo`
-profiles through `NFR_BILLER`; the app worker count can be set with
-`PAYLINK_UVICORN_WORKERS` and defaults to one. Comparative baseline, ElectroCo,
-and multi-worker results remain pending. Record `docker stats --no-stream`, app
-and mock logs, request latency, error count, and ledger-derived closing
-balances. Do not treat the older run as a zero-delay control unless the mock
-control response and run configuration are captured with that run.
+`scripts/nfr_load.py` now supports the `AquaCo` profile through `NFR_BILLER`; an
+ElectroCo-only attempt was rejected at request validation because the profile's
+meter `1001` is shorter than `PaymentCreate.subscriber_number`'s five-character
+minimum, and the existing ElectroCo mock uses only four-character meter keys.
+The run returned HTTP 422 for all 6,000 requests and created no payments, so its
+apparent `101.37 req/s` is an invalid-request rate, not throughput. The load
+balance verifier now requires at least one payment to prevent vacuous success.
+The app worker count can be set with `PAYLINK_UVICORN_WORKERS` and defaults to
+one. Compose also allows Postgres `max_connections` to be varied with
+`PAYLINK_POSTGRES_MAX_CONNECTIONS`, defaulting to 100. The best observed result
+was 8 workers with 200 connections at `41.87 req/s`, zero errors, p95 `3,800 ms`,
+and ledger checks passing. The 100/s target remains unmet. With 8 workers and
+the default 100 connections, server logs showed `sorry, too many clients
+already`; with 200, Locust reported zero failures. These results identify the
+worker count and connection cap as measured constraints; the remaining CPU and
+database workload was not isolated to a specific query or code path.
