@@ -522,6 +522,19 @@ def verify_load(run_id: str, customer_ids_file: Path) -> dict[str, Any]:
         - Decimal(str(active_holds))
     )
     seed_balance = Decimal(len(customer_ids)) * Decimal("100.00")
+    balance_checks = {
+        "at_least_one_payment": debit_distribution["payments"] > 0,
+        "credits_match_seed_balance": Decimal(
+            str(movement_rows["credits"])
+        ) == seed_balance,
+        "ledger_formula_matches_available_balance": (
+            expected_balance == Decimal(str(balance))
+        ),
+        "exactly_one_debit_for_each_payment": (
+            debit_distribution["payments"]
+            == debit_distribution["exactly_one_debit"]
+        ),
+    }
     return {
         "run_id": run_id,
         "customer_count": len(customer_ids),
@@ -537,6 +550,7 @@ def verify_load(run_id: str, customer_ids_file: Path) -> dict[str, Any]:
         "payments_with_other_debit_count": int(
             debit_distribution["other_debit_count"]
         ),
+        "payment_rows": int(debit_distribution["payments"]),
         "ledger_credits": str(movement_rows["credits"]),
         "ledger_debits": str(movement_rows["debits"]),
         "ledger_releases": str(movement_rows["releases"]),
@@ -544,18 +558,8 @@ def verify_load(run_id: str, customer_ids_file: Path) -> dict[str, Any]:
         "seed_balance_expected": str(seed_balance),
         "available_balance_expected_from_ledger": str(expected_balance),
         "aggregate_available_balance": str(balance),
-        "balance_checks": {
-            "credits_match_seed_balance": Decimal(
-                str(movement_rows["credits"])
-            ) == seed_balance,
-            "ledger_formula_matches_available_balance": (
-                expected_balance == Decimal(str(balance))
-            ),
-            "exactly_one_debit_for_each_payment": (
-                debit_distribution["payments"]
-                == debit_distribution["exactly_one_debit"]
-            ),
-        },
+        "balance_checks": balance_checks,
+        "result": "PASS" if all(balance_checks.values()) else "FAIL",
     }
 
 

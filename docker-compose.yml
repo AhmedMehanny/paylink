@@ -15,6 +15,12 @@ services:
 
   db:
     image: postgres:16
+    command:
+      [
+        "postgres",
+        "-c",
+        "max_connections=${PAYLINK_POSTGRES_MAX_CONNECTIONS:-100}",
+      ]
     environment:
       POSTGRES_USER: paylink
       POSTGRES_PASSWORD: paylink_dev
@@ -84,6 +90,12 @@ services:
 
   app:
     build: .
+    command:
+      [
+        "sh",
+        "-c",
+        "exec uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers $${PAYLINK_UVICORN_WORKERS:-1}",
+      ]
     ports:
       - "8000:8000"
     environment:
@@ -93,6 +105,7 @@ services:
       AQUACO_BASE_URL: http://aquaco-mock:9002
       TOPUPNET_BASE_URL: http://topupnet-mock:9003
       TOPUPNET_CALLBACK_URL: http://app:8000/payments/topupnet/callback
+      PAYLINK_UVICORN_WORKERS: ${PAYLINK_UVICORN_WORKERS:-1}
     depends_on:
       migrate:
         condition: service_completed_successfully
