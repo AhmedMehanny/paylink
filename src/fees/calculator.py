@@ -1,3 +1,5 @@
+import json
+import os
 from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -11,6 +13,24 @@ DEFAULT_CONFIG = {
     "NetCo": {"type": "tiered", "tiers": [["200.00", "2.00"]], "above": "4.00"},
 }
 
+
+def _environment_config() -> dict:
+    raw_config = os.getenv("PAYLINK_FEE_RULES_JSON")
+    if not raw_config:
+        return {}
+    try:
+        config = json.loads(raw_config)
+    except json.JSONDecodeError as exc:
+        raise ValueError("PAYLINK_FEE_RULES_JSON must contain valid JSON") from exc
+    if not isinstance(config, dict):
+        raise TypeError("PAYLINK_FEE_RULES_JSON must be a JSON object")
+    for biller, rule in config.items():
+        if not isinstance(biller, str) or not isinstance(rule, dict):
+            raise TypeError("Each fee rule must map a biller name to an object")
+        rule_from_config(rule)
+    return config
+
+
 def today_cairo(tz: str = "Africa/Cairo") -> date:
     return datetime.now(ZoneInfo(tz)).date()
 
@@ -19,7 +39,11 @@ class FeeCalculator:
 
     def __init__(self, config: dict | None = None,
                  commission_rate: Decimal = Decimal("0.40")):
-        self._config = dict(config or DEFAULT_CONFIG)
+        if config is None:
+            self._config = dict(DEFAULT_CONFIG)
+            self._config.update(_environment_config())
+        else:
+            self._config = dict(config)
         self._promotion: Promotion | None = None
         self.commission_rate = commission_rate
 

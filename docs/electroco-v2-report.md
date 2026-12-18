@@ -56,11 +56,30 @@ by source search are:
 - `tests/test_biller_payment_integration.py:165` covers a timeout retaining
   funds in Unknown.
 
-These tests cover adapter selection and payment outcomes. No automated test
-was found that adds a new biller and asserts that the diff is limited to the
-integration/configuration/tests paths. Record HC-8 as **Missing** until such
-an acceptance check is added and run; no test was run while preparing this
-report.
+`tests/test_hc8_dynamic_biller.py::test_test_only_biller_uses_existing_payment_lifecycle`
+registers a test-only gateway and supplies its fee rule through
+`PAYLINK_FEE_RULES_JSON`. The API payment reaches `Completed`, records the
+expected state sequence, captures its hold, and creates exactly one debit;
+the existing ElectroCo, AquaCo, and TopUpNet default fees are also asserted.
+For deployment configuration, a new rule can be supplied as JSON, for example
+`PAYLINK_FEE_RULES_JSON={"TestUtility":{"type":"fixed","amount":"2.50"}}`;
+the gateway factory is registered through `register_gateway` in the biller
+integration layer.
+`test_hc8_dummy_biller_change_diff_is_test_only` creates a temporary Git
+repository, adds the synthetic adapter and fee configuration under
+`tests/fixtures/hc8/`, runs `git diff --name-only HEAD^ HEAD`, and asserts the
+change contains no files under Accounts, Payments, or Fees. This isolates the
+dummy-biller acceptance change from the generic extension-point code in this
+branch. The branch itself separately changes only the three approved
+registration/configuration files in those modules.
+
+This is automated evidence that the existing payment lifecycle accepts a new
+gateway and that a test-only biller fixture is isolated. It does not claim a
+new production provider adapter was added or that the earlier end-to-end
+ElectroCo v2 change avoided Payments; the broader integration diff above still
+contains `src/payments/gateways.py`. Verification on this branch: `ruff check .`
+reported `All checks passed!`; the full pytest run reported `266 passed, 3
+skipped` and `81.48%` coverage.
 
 ## Protocol and implementation summary
 

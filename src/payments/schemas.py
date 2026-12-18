@@ -3,8 +3,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.billers.registry import get_biller_names
 from src.payments.models import PaymentStatus
 
 
@@ -16,7 +17,7 @@ class TopUpNetCallback(BaseModel):
 class PaymentCreate(BaseModel):
     customer_id: int
     agent_id: int | None = Field(default=None, gt=0)
-    biller: Literal["ElectroCo", "AquaCo", "TopUpNet"]
+    biller: str = Field(min_length=1, max_length=20)
     subscriber_number: str = Field(
         min_length=5,
         max_length=30,
@@ -27,6 +28,13 @@ class PaymentCreate(BaseModel):
         max_digits=12,
         decimal_places=2,
     )
+
+    @field_validator("biller")
+    @classmethod
+    def validate_registered_biller(cls, biller: str) -> str:
+        if biller not in get_biller_names():
+            raise ValueError("Unsupported biller")
+        return biller
 
 
 class PaymentResponse(BaseModel):
